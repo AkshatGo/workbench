@@ -28,11 +28,13 @@ import { applyDoctorFix, doctor, runCommand, type DoctorDeps, type DoctorReport 
 import { buildMap, type BuildMap } from "@workbench/map";
 import { CrashReports } from "./crash.ts";
 import { UpdateController, type Updater } from "./updates.ts";
+import { Account, type AccountDeps } from "./account.ts";
 import { IgnoreStore, quarantine, scan, type QuarantineResult, type ScanResult } from "@workbench/cleanup";
 import { applyTheme, deploy, designLint, Infra, providerById, shipCheck, type DeployResult, type Fetch, type InfraStatus, type ProviderId, type ShipReport } from "@workbench/infra";
 import {
   activeSprint,
   anthropicModel,
+  guardedModel,
   answerRecap,
   applyCut,
   compareIdeas,
@@ -97,6 +99,11 @@ export interface ServiceDeps {
   crashFetch?: ConstructorParameters<typeof CrashReports>[0]["fetch"];
   /** Override keep-warm pings (tests). */
   warmFetch?: (url: string, init?: { method?: string; signal?: AbortSignal }) => Promise<{ status: number }>;
+  /** Workbench's server and the licence public key built into this release (empty: no accounts). */
+  serverUrl?: string;
+  licencePublicKey?: string;
+  accountFetch?: AccountDeps["fetch"];
+  accountSleep?: AccountDeps["sleep"];
 }
 
 export class WorkbenchService {
@@ -117,8 +124,19 @@ export class WorkbenchService {
   private doctorCache: { root: string | null; report: DoctorReport } | null = null;
   readonly updates: UpdateController;
   readonly crashes: CrashReports;
+  readonly account: Account;
 
   constructor(private deps: ServiceDeps) {
+    this.account = new Account({
+      serverUrl: deps.serverUrl ?? "",
+      publicKey: deps.licencePublicKey ?? "",
+      keys: deps.keys,
+      dataDir: deps.dataDir,
+      emit: (status) => deps.emit({ type: "account", status }),
+      fetch: deps.accountFetch,
+      sleep: deps.accountSleep,
+      device: `${process.platform}`,
+    });
     this.updates = new UpdateController(deps.updater ?? null, {
       version: deps.version ?? "0.0.0",
       policy: async () => (await this.settings()).updates,
@@ -141,6 +159,13 @@ export class WorkbenchService {
 
   appInfo() {
     return { version: this.deps.version ?? "0.0.0", platform: process.platform, packaged: !!this.deps.updater, crashServer: !!this.deps.crashEndpoint };
+  }
+
+  /** Erasing an account needs the GitHub login typed out, so it never happens by a stray click. */
+  async accountDelete(confirmLogin: string) {
+    const s = await this.account.status();
+    if (s.state !== "signed-in" || String(confirmLogin ?? "").trim() !== s.login) throw new Error("Type your GitHub login exactly to confirm.");
+    return this.account.deleteAccount();
   }
 
   async reportError(message: string, stack?: string): Promise<void> {
@@ -181,6 +206,7 @@ export class WorkbenchService {
       const p = path.join(this.root, f);
       if (existsSync(p)) this.crashVault.addEnvFile(readFileSync(p, "utf8"));
     }
+    this.crashVault.add(await this.apiKey());
     this.mapCache = null;
     this.scanCache = null;
     this.lastRecap = null;
@@ -229,9 +255,17 @@ export class WorkbenchService {
     return (await this.deps.keys.get("anthropic")) ?? undefined;
   }
 
-  private async agentList(): Promise<AgentAdapter[]> {
+  /** Your own key first; on Pro without one, Workbench's metered credits. */
+  private async modelAccess(): Promise<{ apiKey: string; baseUrl?: string } | null> {
     const key = await this.apiKey();
-    return this.deps.agents ? this.deps.agents(key) : agentRegistry({ claude: { apiKey: key }, hookCommand: this.deps.hookCommand });
+    if (key) return { apiKey: key };
+    return this.account.managed();
+  }
+
+  private async agentList(): Promise<AgentAdapter[]> {
+    const access = await this.modelAccess();
+    if (this.deps.agents) return this.deps.agents(access?.apiKey);
+    return agentRegistry({ claude: { apiKey: access?.apiKey, baseUrl: access?.baseUrl }, hookCommand: this.deps.hookCommand });
   }
 
   async agents(): Promise<AgentStatus[]> {
@@ -263,6 +297,7 @@ export class WorkbenchService {
       if (existsSync(p)) vault.addEnvFile(readFileSync(p, "utf8"));
     }
     vault.add(await this.apiKey());
+    vault.add(await this.account.token());
 
     this.abort = new AbortController();
     this.approver = new PendingApprover((card) => this.deps.emit({ type: "card", card }));
@@ -510,9 +545,12 @@ export class WorkbenchService {
 
   // ---------- Idea Room ----------
   private async model(): Promise<Model | null> {
-    const key = await this.apiKey();
-    if (this.deps.model) return this.deps.model(key);
-    return key ? anthropicModel(key) : null;
+    const access = await this.modelAccess();
+    const m = this.deps.model ? this.deps.model(access?.apiKey) : access ? anthropicModel(access.apiKey, undefined, access.baseUrl ? { baseURL: access.baseUrl } : {}) : null;
+    // The project's env values and Workbench's own keys never reach the model, whatever a flow forgot.
+    const vault = this.crashVault?.clone() ?? new SecretVault();
+    vault.add(access?.apiKey);
+    return m ? guardedModel(m, vault) : null;
   }
 
   private get roomFile() {

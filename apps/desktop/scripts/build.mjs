@@ -18,7 +18,12 @@ await esbuild({
   // Native-ish packages stay as runtime dependencies (wasm files, the agent SDK's bundled CLI).
   external: ["electron", "electron-updater", "web-tree-sitter", "tree-sitter-*", "@anthropic-ai/claude-agent-sdk", "knip", "jscpd"],
   // Release builds set WB_CRASH_URL; without it, opted-in crash reports stay on the developer's computer.
-  define: { __CRASH_URL__: JSON.stringify(process.env.WB_CRASH_URL ?? "") },
+  // WB_SERVER_URL and WB_LICENCE_PUBLIC_KEY turn on accounts, Pro and server crash intake; without them the app is fully local.
+  define: {
+    __CRASH_URL__: JSON.stringify(process.env.WB_CRASH_URL ?? (process.env.WB_SERVER_URL ? `${process.env.WB_SERVER_URL.replace(/\/$/, "")}/crash` : "")),
+    __SERVER_URL__: JSON.stringify((process.env.WB_SERVER_URL ?? "").replace(/\/$/, "")),
+    __LICENCE_PUBLIC_KEY__: JSON.stringify((process.env.WB_LICENCE_PUBLIC_KEY ?? "").replace(/\\n/g, "\n")),
+  },
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
 await esbuild({ ...common, entryPoints: ["src/preload/preload.ts"], outfile: "dist/preload.cjs", format: "cjs", external: ["electron"] });

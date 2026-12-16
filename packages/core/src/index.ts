@@ -16,3 +16,5 @@ export * from "./session.ts";
 export * from "./ledger.ts";
 export * from "./proc.ts";
 export * from "./doctor.ts";
+export * from "./licence.ts";
+export * from "./redact-proxy.ts";

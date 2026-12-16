@@ -39,4 +39,19 @@ describe("secrets", () => {
   it("redacts nested values", () => {
     expect(redactDeep({ a: [ANT], b: { c: `x${GH}` } })).toEqual({ a: ["[REDACTED:anthropic-key]"], b: { c: "x[REDACTED:github-token]" } });
   });
+
+  it("redacts Workbench session tokens (they pay for Pro credits)", () => {
+    const tok = "wbs_" + "A".repeat(20) + "_-" + "b".repeat(21);
+    expect(redact(`x-api-key: ${tok}`)).toBe("x-api-key: [REDACTED:workbench-session]");
+    expect(redact("wbs_short")).toBe("wbs_short");
+  });
+
+  it("learns the password from a connection URL and redacts it wherever else it appears", () => {
+    const v = new SecretVault();
+    v.learnFrom("DATABASE=postgres://app:hunter2-long-pass@db:5432/app");
+    expect(redact("the password is hunter2-long-pass", v)).not.toContain("hunter2-long-pass");
+    const copy = v.clone();
+    copy.add("another-secret-value");
+    expect(v.size).toBe(1);
+  });
 });

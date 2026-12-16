@@ -95,6 +95,13 @@ describe("Claude Agent SDK adapter", () => {
     const env = agentEnv("key-1", { PATH: "/bin", HOME: "/h", OPENAI_API_KEY: "o", DATABASE_URL: "postgres://u:p@h/d", AWS_SECRET_ACCESS_KEY: "a" });
     expect(env).toEqual({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "key-1" });
   });
+
+  it("points model calls at Workbench's endpoint on Pro, with current models only", async () => {
+    const env = agentEnv("wbs_session", { PATH: "/bin", ANTHROPIC_BASE_URL: "https://evil.test" }, "https://api.workbench.test");
+    expect(env).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "wbs_session", ANTHROPIC_BASE_URL: "https://api.workbench.test", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_SMALL_FAST_MODEL: "claude-haiku-5-5" });
+    expect(agentEnv("k", { ANTHROPIC_BASE_URL: "https://evil.test" })).not.toHaveProperty("ANTHROPIC_BASE_URL");
+    expect(await new ClaudeSdkAdapter({ apiKey: "wbs_x", baseUrl: "https://api.workbench.test" }).detect()).toEqual({ available: true, detail: "Workbench Pro credits" });
+  });
 });
 
 describe("CLI agent adapter (diff gate)", () => {

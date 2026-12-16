@@ -64,6 +64,26 @@ export type UpdateStatus =
   | { state: "ready"; version?: string }
   | { state: "error"; message: string };
 
+/** Your Workbench account. Optional: everything works signed out with your own Anthropic key. */
+export type AccountStatus =
+  | { state: "unavailable"; message: string }
+  | { state: "signed-out"; consentVersion: string; message?: string }
+  | { state: "signing-in"; userCode: string; verificationUri: string }
+  | {
+      state: "signed-in";
+      login: string;
+      plan: "free" | "pro";
+      /** When the paid period ends (Pro). */
+      periodEnd: string | null;
+      /** False once Pro is cancelled: it stays until periodEnd. */
+      renews: boolean;
+      /** This month's managed credits left, in US dollars (Pro). */
+      creditsUsd: number | null;
+      payments: { razorpay: boolean; stripe: boolean };
+      /** Shown from the signed licence on this computer; the server could not be reached. */
+      offline: boolean;
+    };
+
 /** One crash, scrubbed of secrets, paths and code, exactly as it would be sent. */
 export interface CrashReport {
   id: string;
@@ -120,7 +140,8 @@ export type UiEvent =
   | { type: "deploy"; state: string; url?: string; message?: string }
   /** Keep-warm pinged the live app. */
   | { type: "warm"; url: string; ping: WarmPing }
-  | { type: "update"; status: UpdateStatus };
+  | { type: "update"; status: UpdateStatus }
+  | { type: "account"; status: AccountStatus };
 
 export type { FixReport, DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport };
 export { THEMES, type Theme } from "@workbench/infra/themes";
@@ -214,6 +235,19 @@ export interface WorkbenchApi {
   crashSend(): Promise<{ sent: number; reason?: string }>;
   /** The UI hit an error it could not handle. */
   reportError(message: string, stack?: string): Promise<void>;
+  account(): Promise<AccountStatus>;
+  /** Start GitHub sign-in: opens github.com/login/device and returns the code to type there. */
+  accountSignIn(): Promise<AccountStatus>;
+  accountCancelSignIn(): Promise<AccountStatus>;
+  accountSignOut(): Promise<AccountStatus>;
+  /** Opens the hosted payment page in your browser: Razorpay (UPI Autopay or card) for INR, Stripe for USD. */
+  accountCheckout(currency: "INR" | "USD"): Promise<void>;
+  /** Stop renewing; Pro stays until the end of the paid period. */
+  accountCancelPro(): Promise<AccountStatus>;
+  /** Save everything the server holds about you to a file you choose. */
+  accountExport(): Promise<{ saved: boolean }>;
+  /** Erase your account on the server. Type your GitHub login to confirm. */
+  accountDelete(confirmLogin: string): Promise<AccountStatus>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -280,6 +314,14 @@ export const CHANNELS = [
   "crashClear",
   "crashSend",
   "reportError",
+  "account",
+  "accountSignIn",
+  "accountCancelSignIn",
+  "accountSignOut",
+  "accountCheckout",
+  "accountCancelPro",
+  "accountExport",
+  "accountDelete",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;

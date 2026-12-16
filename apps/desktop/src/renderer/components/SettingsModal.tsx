@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Settings, UpdateStatus } from "../../shared/api.ts";
+import type { AccountStatus, Settings, UpdateStatus } from "../../shared/api.ts";
+import { AccountSection } from "./Account.tsx";
 import { wb } from "../api.ts";
 import { IconClose } from "./Icons.tsx";
 import { CrashSection, UpdatesSection } from "./Release.tsx";
@@ -11,9 +12,11 @@ interface Props {
   onKey: (k: { set: boolean; hint?: string; backend: string }) => void;
   onClose: () => void;
   update?: UpdateStatus | null;
+  account?: AccountStatus | null;
+  onAccount?: (s: AccountStatus) => void;
 }
 
-export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose, update = null }: Props) {
+export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose, update = null, account = null, onAccount = () => {} }: Props) {
   const [key, setKey] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const save = async (p: Partial<Settings>) => onSettings(await wb.saveSettings(p));
@@ -26,6 +29,7 @@ export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose, u
             <IconClose size={16} />
           </button>
         </header>
+        <AccountSection status={account} onStatus={onAccount} />
         <section>
           <span className="label">Anthropic API key</span>
           <span className="dim" style={{ fontSize: 12 }}>

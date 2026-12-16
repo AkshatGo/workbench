@@ -103,7 +103,7 @@ function EmptySteps({ keySet, agents, agent, onOpenSettings }: { keySet: boolean
           <button className="link" onClick={onOpenSettings}>
             Add it in Settings
           </button>
-          , or pick another agent at the top.
+          , use Workbench Pro credits, or pick another agent at the top.
         </div>
       )}
       {a && !a.available && agent !== "claude-sdk" && <div className="banner warn">{a.name} is not ready: {a.detail}</div>}

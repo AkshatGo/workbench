@@ -1609,3 +1609,41 @@ pre.crash-json {
   overflow: auto;
   font-size: 11px;
 }
+
+/* ---------- account ---------- */
+.linkish {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.device-code {
+  font-size: 22px;
+  letter-spacing: 0.12em;
+  padding: 4px 10px;
+  border: var(--hair) solid var(--rule-strong);
+}
+.btn.danger {
+  color: var(--fail);
+  border-color: var(--fail);
+}
+.btn.danger:disabled {
+  opacity: 0.5;
+}
+.delete-account {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: var(--hair) dashed var(--fail);
+}
+pre.legal {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+}

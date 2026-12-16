@@ -1,4 +1,4 @@
-import type { AgentStatus, CardAnswer, CrashReport, DesignFinding, DoctorItem, DoctorReport, UpdateStatus, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
+import type { AccountStatus, AgentStatus, CardAnswer, CrashReport, DesignFinding, DoctorItem, DoctorReport, UpdateStatus, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import mock from "./mock-data.json";
 import { mockCoach, mockSetHost } from "./mock-coach.ts";
@@ -160,6 +160,22 @@ export function mockApi(): WorkbenchApi {
     { rule: "default-font", severity: "warn", file: "src/app/layout.tsx", line: 2, message: "Only a default sans font (Inter, Arial or the system font).", fix: "Pair a display face for headings with a readable body face; every Workbench theme does." },
   ];
   let update: UpdateStatus = hash.includes("update") ? { state: "ready", version: "0.5.1" } : { state: "current", checkedAt: new Date().toISOString() };
+  const signedIn = (plan: "free" | "pro"): AccountStatus => ({
+    state: "signed-in",
+    login: "dev-sample",
+    plan,
+    periodEnd: plan === "pro" ? "2027-01-16T00:00:00.000Z" : null,
+    renews: plan === "pro",
+    creditsUsd: plan === "pro" ? 7.42 : null,
+    payments: { razorpay: true, stripe: true },
+    offline: false,
+  });
+  let account: AccountStatus = hash.includes("plan-pro") ? signedIn("pro") : hash.includes("plan-free") ? signedIn("free") : { state: "signed-out", consentVersion: "2026-12-16" };
+  const setAccount = (a: AccountStatus) => {
+    account = a;
+    emit({ type: "account", status: a });
+    return a;
+  };
   let crashes: CrashReport[] = [
     { id: "8f0c2a4e-1b7d-4c3a-9e2f-5a6b7c8d9e0f", at: "2026-12-16T15:41:07.000Z", version: "0.5.0", platform: "win32", arch: "x64", where: "renderer", message: "Cannot read properties of undefined (reading 'boxes')", stack: "TypeError: Cannot read properties of undefined (reading 'boxes')\n    at layoutMap (~/AppData/Local/Programs/Workbench/resources/app/dist/renderer/assets/index.js:1:20431)\n    at MapCanvas (~/AppData/Local/Programs/Workbench/resources/app/dist/renderer/assets/index.js:1:23880)", sent: false },
   ];
@@ -453,6 +469,33 @@ export function mockApi(): WorkbenchApi {
       return settings.crashReports ? { sent: 0, reason: "This build has no crash server yet; reports stay on this computer." } : { sent: 0, reason: "Crash reports are off." };
     },
     async reportError() {},
+    async account() {
+      return account;
+    },
+    async accountSignIn() {
+      account = { state: "signing-in", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" };
+      setTimeout(() => setAccount(signedIn("free")), 1500);
+      return account;
+    },
+    async accountCancelSignIn() {
+      return setAccount({ state: "signed-out", consentVersion: "2026-12-16" });
+    },
+    async accountSignOut() {
+      return setAccount({ state: "signed-out", consentVersion: "2026-12-16" });
+    },
+    async accountCheckout() {
+      setTimeout(() => setAccount(signedIn("pro")), 1200);
+    },
+    async accountCancelPro() {
+      return setAccount({ ...(signedIn("pro") as Extract<AccountStatus, { state: "signed-in" }>), renews: false });
+    },
+    async accountExport() {
+      return { saved: true };
+    },
+    async accountDelete(login) {
+      if (account.state !== "signed-in" || login !== account.login) throw new Error("Type your GitHub login exactly to confirm.");
+      return setAccount({ state: "signed-out", consentVersion: "2026-12-16" });
+    },
     async settings() {
       return settings;
     },

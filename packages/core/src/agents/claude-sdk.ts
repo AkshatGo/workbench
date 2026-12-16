@@ -1,4 +1,5 @@
 import { changes, checkpoint } from "../git.ts";
+import { startRedactingProxy } from "../redact-proxy.ts";
 import { redact } from "../secrets.ts";
 import { EventQueue } from "./queue.ts";
 import type { AgentAdapter, AgentEvent, AgentRunContext, Detection } from "./types.ts";
@@ -23,13 +24,19 @@ export type QueryFn = (params: { prompt: string; options: Record<string, unknown
 
 const ENV_ALLOW = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR", "TEMP", "TMP", "SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
 
-export function agentEnv(apiKey: string | undefined, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function agentEnv(apiKey: string | undefined, base: NodeJS.ProcessEnv = process.env, baseUrl?: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of ENV_ALLOW) {
     const v = base[k];
     if (v !== undefined) env[k] = v;
   }
   if (apiKey) env.ANTHROPIC_API_KEY = apiKey;
+  if (baseUrl) {
+    // Workbench Pro: model calls go to Workbench's metered endpoint, which takes only current models.
+    env.ANTHROPIC_BASE_URL = baseUrl;
+    env.ANTHROPIC_DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
+    env.ANTHROPIC_SMALL_FAST_MODEL = "claude-haiku-5-5";
+  }
   return env;
 }
 
@@ -41,8 +48,12 @@ export const WORKBENCH_SYSTEM_PROMPT = `You are working inside Workbench, where 
 
 export interface ClaudeSdkOptions {
   apiKey?: string;
+  /** Send model calls here instead of api.anthropic.com (Workbench Pro credits; apiKey is then the Workbench session). */
+  baseUrl?: string;
   /** Override for tests. */
   queryFn?: QueryFn;
+  /** Where the local redacting hop sends requests (tests). */
+  proxyFetch?: typeof fetch;
 }
 
 export class ClaudeSdkAdapter implements AgentAdapter {
@@ -55,6 +66,7 @@ export class ClaudeSdkAdapter implements AgentAdapter {
   async detect(): Promise<Detection> {
     if (this.opts.queryFn) return { available: true, detail: "test query function" };
     const key = this.opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
+    if (key && this.opts.baseUrl) return { available: true, detail: "Workbench Pro credits" };
     return key ? { available: true } : { available: false, detail: "needs an Anthropic API key (wb key set)" };
   }
 
@@ -97,6 +109,12 @@ export class ClaudeSdkAdapter implements AgentAdapter {
     const abort = new AbortController();
     ctx.signal?.addEventListener("abort", () => abort.abort(), { once: true });
 
+    // Every model request (tool results carry file contents and command output) goes through
+    // SecretVault redaction on this computer before it leaves, via a local hop.
+    const env = agentEnv(this.opts.apiKey ?? process.env.ANTHROPIC_API_KEY, process.env, this.opts.baseUrl);
+    const proxy = await startRedactingProxy({ upstream: this.opts.baseUrl ?? "https://api.anthropic.com", vault: ctx.vault, ...(this.opts.proxyFetch ? { fetch: this.opts.proxyFetch } : {}) });
+    env.ANTHROPIC_BASE_URL = proxy.url;
+
     const options: Record<string, unknown> = {
       cwd: ctx.root,
       permissionMode: "default",
@@ -104,7 +122,7 @@ export class ClaudeSdkAdapter implements AgentAdapter {
       canUseTool,
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
       systemPrompt: { type: "preset", preset: "claude_code", append: ctx.instructions ? `${WORKBENCH_SYSTEM_PROMPT}\n\n${ctx.instructions}` : WORKBENCH_SYSTEM_PROMPT },
-      env: agentEnv(this.opts.apiKey ?? process.env.ANTHROPIC_API_KEY),
+      env,
       abortController: abort,
       ...(ctx.model ? { model: ctx.model } : {}),
       ...(ctx.budgetUsd ? { maxBudgetUsd: ctx.budgetUsd } : {}),
@@ -131,7 +149,10 @@ export class ClaudeSdkAdapter implements AgentAdapter {
     } catch (e) {
       summary = e instanceof Error ? e.message : String(e);
       ok = false;
+    } finally {
+      await proxy.close();
     }
+    if (proxy.redactions() > 0) q.push({ type: "text", text: `Workbench removed secrets from ${proxy.redactions()} part(s) of the model requests before they left this computer.` });
 
     // Everything the developer accepted in this session becomes one checkpoint.
     const changed = await changes(ctx.root).catch(() => []);

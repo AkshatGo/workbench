@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import type { AgentStatus, BuildMap, DesignFinding, DoctorItem, DoctorReport, IdeaRoomState, InfraStatus, Meter, Mode, ProjectInfo, Recap as RecapData, ScanResult, Settings, ShipItem, SliceStep, SprintStatus, StepCard, TimelineItem, UpdateStatus } from "../shared/api.ts";
+import type { AgentStatus, BuildMap, DesignFinding, DoctorItem, DoctorReport, IdeaRoomState, InfraStatus, Meter, Mode, ProjectInfo, Recap as RecapData, ScanResult, Settings, ShipItem, SliceStep, SprintStatus, StepCard, TimelineItem, UpdateStatus, AccountStatus } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import { wb } from "./api.ts";
 import { Drawer, Rail, TopBar, type MainView } from "./components/Chrome.tsx";
@@ -35,6 +35,7 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [account, setAccount] = useState<AccountStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
   const [main, setMain] = useState<MainView>(() => {
@@ -92,6 +93,7 @@ export function App() {
       setRoom(await wb.idea());
       void wb.doctor().then(setHealth).catch(() => {});
       void wb.updateStatus().then(setUpdate).catch(() => {});
+      void wb.account().then(setAccount).catch(() => {});
       const p = await wb.project();
       if (p) setProject(p);
     })().catch(fail);
@@ -168,6 +170,12 @@ export function App() {
         }
         if (e.type === "update") {
           setUpdate(e.status);
+          return;
+        }
+        if (e.type === "account") {
+          setAccount(e.status);
+          // Pro credits can make the built-in agent available without a key.
+          if (e.status.state === "signed-in" || e.status.state === "signed-out") void wb.agents().then(setAgents);
           return;
         }
         if (e.type === "warm") {
@@ -338,9 +346,9 @@ export function App() {
         ) : (
           <Home
             doctor={<DoctorPanel compact report={health} busy={doctorBusy} onFix={fixSetup} onRecheck={() => void recheck()} />}
-            recent={settings.recent} agents={agents} keySet={keyInfo.set} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} onIdea={() => setHomeIdea(true)} ideaTitle={room && !room.existing && room.phase !== "saved" ? (room.brief?.title ?? "your ideas") : null} />
+            recent={settings.recent} agents={agents} keySet={keyInfo.set || (account?.state === "signed-in" && account.plan === "pro")} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} onIdea={() => setHomeIdea(true)} ideaTitle={room && !room.existing && room.phase !== "saved" ? (room.brief?.title ?? "your ideas") : null} />
         )}
-        {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} />}
+        {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} account={account} onAccount={setAccount} />}
         {error && <div className="toast" role="alert">{error}</div>}
       </>
     );
@@ -518,7 +526,7 @@ export function App() {
         agents={agents}
         agent={settings.agent}
         mode={settings.mode}
-        keySet={keyInfo.set}
+        keySet={keyInfo.set || (account?.state === "signed-in" && account.plan === "pro")}
         timeline={timeline}
         view={view}
         onView={setView}
@@ -536,7 +544,7 @@ export function App() {
         }}
         onOpenSettings={() => setShowSettings(true)}
       />
-      {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} />}
+      {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} account={account} onAccount={setAccount} />}
       {error && <div className="toast" role="alert">{error}</div>}
     </div>
   );

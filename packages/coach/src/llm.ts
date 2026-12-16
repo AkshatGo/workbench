@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { redact, SecretVault } from "@workbench/core";
 
 /**
  * The small, structured model calls the Idea Room and the Recap make. One
@@ -65,6 +66,21 @@ export function anthropicModel(apiKey: string, model = DEFAULT_MODEL, opts: { ba
 }
 
 /** A model that answers from a script, in order. For tests and offline demos. */
+/**
+ * Belt and braces: every coach flow already redacts what it sends, and this
+ * wrapper redacts the whole system prompt and prompt once more on the way out.
+ */
+export function guardedModel(model: Model, vault?: SecretVault): Model {
+  return {
+    name: model.name,
+    json<T>(req: ModelRequest<T>) {
+      const v = vault ? vault.clone() : new SecretVault();
+      v.learnFrom(`${req.system}\n${req.prompt}`);
+      return model.json({ ...req, system: redact(req.system, v), prompt: redact(req.prompt, v) });
+    },
+  };
+}
+
 export function scriptedModel(replies: unknown[], name = "scripted"): Model & { prompts: string[] } {
   const prompts: string[] = [];
   return {

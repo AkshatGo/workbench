@@ -8,6 +8,8 @@ import { WorkbenchService } from "./service.ts";
 
 /** Set at build time for release builds; empty means opted-in crash reports stay on this computer. */
 declare const __CRASH_URL__: string;
+declare const __SERVER_URL__: string;
+declare const __LICENCE_PUBLIC_KEY__: string;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.join(here, "renderer", "index.html");
@@ -82,6 +84,9 @@ app.whenReady().then(async () => {
     // Only an installed app updates itself; a development build never does.
     updater: app.isPackaged ? electronUpdater.autoUpdater : null,
     crashEndpoint: typeof __CRASH_URL__ === "string" && __CRASH_URL__ ? __CRASH_URL__ : null,
+    // A development build can point at a local server (npm run dev -w @workbench/server); a release uses what it was built with.
+    serverUrl: (!app.isPackaged && process.env.WB_SERVER_URL) || (typeof __SERVER_URL__ === "string" ? __SERVER_URL__ : ""),
+    licencePublicKey: (!app.isPackaged && process.env.WB_LICENCE_PUBLIC_KEY?.replace(/\\n/g, "\n")) || (typeof __LICENCE_PUBLIC_KEY__ === "string" ? __LICENCE_PUBLIC_KEY__ : ""),
   });
   process.on("uncaughtException", (e) => {
     console.error(e);
@@ -170,6 +175,28 @@ app.whenReady().then(async () => {
     crashClear: async () => service.crashes.clear(),
     crashSend: () => service.crashes.flush(),
     reportError: (m, st) => service.reportError(m, st),
+    account: () => service.account.status(),
+    accountSignIn: async () => {
+      const s = await service.account.signIn();
+      if (s.state === "signing-in" && /^https:\/\/github\.com\//.test(s.verificationUri)) void shell.openExternal(s.verificationUri);
+      return s;
+    },
+    accountCancelSignIn: () => service.account.cancelSignIn(),
+    accountSignOut: () => service.account.signOut(),
+    accountCheckout: async (currency) => {
+      const url = await service.account.checkout(currency === "INR" ? "INR" : "USD");
+      void shell.openExternal(url);
+    },
+    accountCancelPro: () => service.account.cancelPro(),
+    accountExport: async () => {
+      if (!win) return { saved: false };
+      const json = await service.account.exportData();
+      const r = await dialog.showSaveDialog(win, { title: "Save your Workbench data", defaultPath: "workbench-data.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+      if (r.canceled || !r.filePath) return { saved: false };
+      (await import("node:fs")).writeFileSync(r.filePath, json, { mode: 0o600 });
+      return { saved: true };
+    },
+    accountDelete: (login) => service.accountDelete(String(login ?? "")),
     settings: () => service.settings(),
     saveSettings: (p) => service.saveSettings(p),
   };

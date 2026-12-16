@@ -1,0 +1,22 @@
+{
+  "name": "@workbench/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Workbench's only server: accounts, licences, payments, managed credits, crash intake. Never stores code.",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "dev": "WB_DEV=1 tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^4.13.27",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "@workbench/core": "*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/pg": "^8.23.1"
+  }
+}

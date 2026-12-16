@@ -218,5 +218,27 @@ describe("workspace (with the preview backend)", () => {
     fireEvent.click(screen.getByText("Delete"));
     await screen.findByText("No crashes saved.");
   });
+
+  it("signs in with a GitHub code, buys Pro, and deletes the account only after the login is typed", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    await screen.findByRole("button", { name: "Build map" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByText("privacy notice"));
+    expect(screen.getByLabelText("Privacy notice").textContent).toContain("never receives them");
+    fireEvent.click(screen.getByText("Sign in with GitHub"));
+    expect((await screen.findByLabelText("Code to type on GitHub")).textContent).toBe("WDJB-MJHT");
+    await screen.findByText("dev-sample", undefined, { timeout: 3000 });
+    fireEvent.click(screen.getByText("Get Pro · INR (UPI or card)"));
+    await screen.findByText("$7.42", undefined, { timeout: 3000 });
+    fireEvent.click(screen.getByText("Delete account"));
+    const del = screen.getByText("Delete my account") as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Your GitHub login"), { target: { value: "dev-sample" } });
+    expect(del.disabled).toBe(false);
+    fireEvent.click(del);
+    await screen.findByText("Sign in with GitHub");
+  });
 });
 

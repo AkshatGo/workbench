@@ -72,6 +72,7 @@ export function sessionReducer(s: SessionState, e: UiEvent | { type: "reset" }):
     case "deploy":
     case "warm":
     case "update":
+    case "account":
       return s;
   }
 }

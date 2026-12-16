@@ -55,6 +55,7 @@ interface TokenRule {
 /** Well-known token shapes. Kept specific to avoid false alarms on ordinary code. */
 const TOKEN_RULES: TokenRule[] = [
   { name: "anthropic-key", re: /sk-ant-[A-Za-z0-9_-]{20,}/g },
+  { name: "workbench-session", re: /\bwbs_[A-Za-z0-9_-]{43}\b/g },
   { name: "openai-key", re: /sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g },
   { name: "github-token", re: /(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g },
   { name: "github-pat", re: /github_pat_[A-Za-z0-9_]{50,}\b/g },
@@ -93,6 +94,22 @@ export class SecretVault {
       if (!m || m[1] === undefined) continue;
       this.add(m[1].replace(/^['"]|['"]$/g, ""));
     }
+  }
+
+  /**
+   * Remember secrets that text reveals by its structure, so a later bare
+   * mention is caught too: the password in a connection URL is a secret
+   * wherever else it appears.
+   */
+  learnFrom(text: string): void {
+    for (const m of text.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:([^@\s]+)@/gi)) this.add(m[1]);
+  }
+
+  /** A copy that can learn more without changing this one. */
+  clone(): SecretVault {
+    const v = new SecretVault();
+    for (const x of this.values) v.add(x);
+    return v;
   }
 
   get size(): number {
