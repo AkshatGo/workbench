@@ -1,0 +1,14 @@
+{
+  "name": "@workbench/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "wb": "./src/main.ts"
+  },
+  "dependencies": {
+    "@workbench/core": "*",
+    "@workbench/map": "*",
+    "commander": "^15.1.0"
+  }
+}

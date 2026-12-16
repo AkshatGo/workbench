@@ -1,0 +1,49 @@
+/** Shared types for the Workbench core. */
+
+export type Risk = "low" | "medium" | "high";
+
+/** What the gate decided about one tool call. */
+export type GateDecision =
+  /** Run without a card: read-only and safe. Still logged. */
+  | { kind: "allow"; risk: Risk; reason: string; updatedInput?: Record<string, unknown> }
+  /** Show a step card and wait for the developer. */
+  | { kind: "ask"; risk: Risk; reason: string }
+  /** Never run, whatever the developer or agent says. */
+  | { kind: "deny"; risk: Risk; reason: string };
+
+/** A tool call the agent wants to make, as the gate sees it. */
+export interface ToolCall {
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+export type CardStatus = "pending" | "accepted" | "rejected" | "denied" | "auto";
+
+/** One step card: what the agent wants to do, shown before it happens. */
+export interface StepCard {
+  id: string;
+  /** Short title, e.g. "Edit app/api/ask/route.ts". */
+  title: string;
+  /** What will happen, in one line. */
+  what: string;
+  tool: string;
+  risk: Risk;
+  /** Why the gate asked (or denied). */
+  reason: string;
+  /** Files this step touches, relative to the project root. */
+  files: string[];
+  /** Unified-style preview of the change, when there is one. */
+  preview?: string;
+  status: CardStatus;
+  createdAt: string;
+}
+
+/** The developer's answer to a card. */
+export type CardAnswer =
+  | { kind: "accept" }
+  | { kind: "reject"; note?: string };
+
+/** Anything that can show a card and return the developer's answer (CLI, desktop UI, tests). */
+export interface Approver {
+  review(card: StepCard, signal?: AbortSignal): Promise<CardAnswer>;
+}
