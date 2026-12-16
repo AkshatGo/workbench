@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -299,7 +299,7 @@ describe("desktop backend service", () => {
     const dir = path.join(dataDir, "fresh-project");
     await expect(svc.ideaNewProject("relative/path")).rejects.toThrow(/Choose a folder/);
     const p = await svc.ideaNewProject(dir);
-    expect(p.root).toBe(dir);
+    expect(realpathSync.native(p.root)).toBe(realpathSync.native(dir));
     expect(readFileSync(path.join(dir, "BRIEF.md"), "utf8")).toContain("hostel expense splitter");
   });
 });
