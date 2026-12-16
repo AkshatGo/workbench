@@ -12,6 +12,7 @@ export function tempRepo(files: Record<string, string> = {}): string {
   }
   const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "pipe" });
   g("init", "-q", "-b", "main");
+  g("config", "core.autocrlf", "false");
   g("add", "-A");
   g("commit", "-q", "--allow-empty", "-m", "init");
   return dir;
