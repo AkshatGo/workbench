@@ -4,7 +4,7 @@
 
 Workbench is a desktop workspace where an AI agent proposes each change as a **step card** on a live map of your project. You accept it, edit it, ask about it, or write it yourself. Every accepted step is a git commit you can undo, and secrets never reach a model. It works with its built-in Claude agent or the agent CLI you already use (Claude Code, Codex, Gemini CLI, Aider, OpenCode, or your own).
 
-**[Try the live demo in your browser](https://workbench-demo.vercel.app/demo/)** (the real interface on a sample project, nothing to install) · **[Download](https://github.com/AkshatGo/workbench/releases/latest)** for macOS, Windows and Linux · [Landing page](https://workbench-demo.vercel.app)
+**[Try the live demo in your browser](https://workbench-demo-henna.vercel.app/demo/)** (the real interface on a sample project, nothing to install) · **[Download](https://github.com/AkshatGo/workbench/releases/latest)** for macOS, Windows and Linux · [Landing page](https://workbench-demo-henna.vercel.app)
 
 ![Workbench demo: a task becomes step cards on the Build Map, then Cleanup, Ship, Recap and the Idea Room](docs/media/demo.gif)
 
