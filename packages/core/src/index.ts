@@ -10,3 +10,4 @@ export * from "./agents/claude-sdk.ts";
 export * from "./agents/cli.ts";
 export * from "./agents/hooks.ts";
 export * from "./agents/registry.ts";
+export * from "./keychain.ts";

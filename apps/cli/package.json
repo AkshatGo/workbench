@@ -4,11 +4,12 @@
   "private": true,
   "type": "module",
   "bin": {
-    "wb": "./src/main.ts"
+    "wb": "./bin/wb.mjs"
   },
   "dependencies": {
     "@workbench/core": "*",
     "@workbench/map": "*",
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "tsx": "^4.23.16"
   }
 }

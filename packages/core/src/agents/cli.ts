@@ -148,7 +148,7 @@ export class CliAgentAdapter implements AgentAdapter {
   async detect(): Promise<Detection> {
     const r = await runCapture(this.preset.bin, this.preset.versionArgs, process.cwd(), 10_000);
     if (r.code === 0) return { available: true, version: r.out.trim().split("\n")[0] };
-    return { available: false, detail: r.error ?? `${this.preset.bin} not found on PATH` };
+    return { available: false, detail: r.code === 127 ? `${this.preset.bin} is not installed or not on PATH` : `${this.preset.bin} --version failed` };
   }
 
   run(task: string, ctx: AgentRunContext): AsyncIterable<AgentEvent> {

@@ -121,7 +121,7 @@ export function evaluateCommand(raw: string, _opts?: PolicyOptions): GateDecisio
   const command = raw.trim();
   if (!command) return deny("low", "empty command");
   for (const rule of DENY_COMMANDS) {
-    if (rule.re.test(command)) return deny("high", `blocked: ${rule.reason}`);
+    if (rule.re.test(command)) return deny("high", rule.reason);
   }
   if (/(^|[\s'"=/])\.env(\.[\w.-]+)?(?=$|[\s'";|&>)])/.test(command) && !/\.env\.(example|sample|template)\b/.test(command)) {
     return deny("high", "touches a secrets file; secret values never go to a model");
