@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -74,7 +74,8 @@ async function setup(fixture = "next-rag", extra: Record<string, string> = {}, a
   const bare = path.join(bareParent, "github.com", "dev", "next-rag.git");
   mkdirSync(bare, { recursive: true });
   execFileSync("git", ["init", "-q", "--bare", bare]);
-  const cloud = fakeCloud(bare);
+  // A real remote is a URL; on Windows the local stand-in needs forward slashes to look like one.
+  const cloud = fakeCloud(bare.replace(/\\/g, "/"));
   const keys = await openKeyStore({ dir: mkdtempSync(path.join(tmpdir(), "wb-keys-")), forceFile: true });
   const infra = new Infra({ root: r.dir, keys, approver, fetch: cloud.fetch });
   return { ...r, cloud, keys, infra, approver, bare };
@@ -128,7 +129,7 @@ describe("provisioning", () => {
     expect(git("check-ignore", ".env.local").trim()).toBe(".env.local");
     expect(git("status", "--porcelain")).toBe("");
     expect(git("log", "--format=%s")).toMatch(/Infra: Create a Neon Postgres database/);
-    if (process.platform !== "win32") expect(execFileSync("stat", ["-c", "%a", path.join(dir, ".env.local")], { encoding: "utf8" }).trim()).toBe("600");
+    if (process.platform !== "win32") expect((statSync(path.join(dir, ".env.local")).mode & 0o777).toString(8)).toBe("600");
     // The host got the values the code reads, encrypted.
     const envPost = cloud.calls.find((c) => c.method === "POST" && c.url.includes("/env"))!;
     expect(envPost.body).toEqual(expect.arrayContaining([expect.objectContaining({ key: "DATABASE_URL", type: "encrypted", target: ["production", "preview"] })]));
