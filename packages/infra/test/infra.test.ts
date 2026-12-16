@@ -118,7 +118,7 @@ describe("provisioning", () => {
     expect(approver.seen.every((c) => c.tool === "Provision" && c.risk === "high")).toBe(true);
     expect(JSON.stringify(approver.seen)).not.toContain("s3cr3t-pass");
     // The repo exists and main was pushed without the token in the URL or config.
-    expect(git("remote", "get-url", "origin").trim()).toBe(bare);
+    expect(git("remote", "get-url", "origin").trim()).toBe(bare.replace(/\\/g, "/"));
     expect(execFileSync("git", ["--git-dir", bare, "rev-parse", "main"], { encoding: "utf8" }).trim()).toBe(git("rev-parse", "HEAD~2").trim());
     expect(readFileSync(path.join(dir, ".git/config"), "utf8")).not.toContain("tok-github");
     // Values live in .env.local (gitignored, owner-only); names in .env.example, committed as a step.
