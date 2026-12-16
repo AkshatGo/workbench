@@ -1,4 +1,4 @@
-import type { AgentStatus, CardAnswer, Finding, QuarantineResult, ScanResult, Settings, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
+import type { AgentStatus, CardAnswer, DesignFinding, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import mock from "./mock-data.json";
 
@@ -96,6 +96,69 @@ export function mockApi(): WorkbenchApi {
     F("c9d8e47adb0c", { kind: "unused-env", title: "PINECONE_KEY is in .env.example but no code reads it", file: ".env.example", line: 4, evidence: "No source or deploy config mentions PINECONE_KEY. New developers will still be asked to set it.", confidence: "medium", caution: "Variables read by a library or a hosting platform directly (not by your code) look unused.", fix: { type: "remove-lines", path: ".env.example", start: 4, end: 4, expect: "" }, source: "workbench" }),
   ];
   const scanResult = (): ScanResult => ({ root: "/home/dev/next-rag", findings, junkCount: findings.filter((f) => f.confidence !== "low").length, skipped: [], ms: 612 });
+
+  // Infra for the sample project: GitHub connected and the repo made; Neon and Vercel still to do.
+  const P = (id: ProviderId, name: string, kind: "repo" | "database" | "auth" | "hosting", freeTier: string, token = true) => ({ id, name, kind, freeTier, ...(token ? { token: { url: "https://example.com", scopes: "" } } : {}) });
+  const connected = new Set<ProviderId>(["github", "auth"]);
+  if (hash.includes("deployed")) ["neon", "vercel"].forEach((p) => connected.add(p as ProviderId));
+  let resources: InfraStatus["resources"] = [{ provider: "github", kind: "repo", id: "1", name: "dev/next-rag", url: "https://github.com/dev/next-rag" }];
+  const envState = { DATABASE_URL: { local: false, host: null as boolean | null }, ANTHROPIC_API_KEY: { local: true, host: null as boolean | null } };
+  const planList = (): InfraStatus["plans"] => {
+    const out: InfraStatus["plans"] = [];
+    const base = { creates: [], env: [], envTargets: [], cost: "Free.", undo: "", input: {} };
+    if (!resources.some((r) => r.provider === "neon")) out.push({ ...base, id: "neon:create-database", provider: "neon", action: "create-database", title: "Create a Neon Postgres database for next-rag", what: "Create a Neon project in aws-ap-southeast-1 (Singapore), and put its connection string in DATABASE_URL.", creates: ["Neon project next-rag (aws-ap-southeast-1, Postgres 17)"], env: ["DATABASE_URL"], envTargets: ["local", "host"], cost: "Free plan. Workbench warns at 80% of the monthly compute and storage.", undo: "Delete the project in the Neon console; Neon keeps it recoverable for 7 days." });
+    if (!resources.some((r) => r.provider === "vercel")) out.push({ ...base, id: "vercel:create-project", provider: "vercel", action: "create-project", title: "Create Vercel project next-rag", what: "Create a Vercel project linked to dev/next-rag with the nextjs preset. Pushes to main will deploy.", creates: ["Vercel project next-rag"], cost: "Hobby plan (free). Note: Hobby is for non-commercial use.", undo: "Delete the project in its Vercel settings." });
+    else if (Object.values(envState).some((e) => e.local && e.host === false)) out.push({ ...base, id: "vercel:sync-env", provider: "vercel", action: "sync-env", title: "Set env vars on Vercel", what: "Copy them from your .env.local to the Vercel project, encrypted.", env: Object.entries(envState).filter(([, e]) => e.local && e.host === false).map(([k]) => k), envTargets: ["host"] });
+    return out;
+  };
+  const infraStatus = (): InfraStatus => ({
+    providers: [
+      { info: P("github", "GitHub", "repo", "Unlimited private repositories."), connected: connected.has("github"), account: "dev" },
+      { info: P("neon", "Neon Postgres", "database", "Free plan: 100 CU-hours and 1 GB storage per project each month."), connected: connected.has("neon"), account: connected.has("neon") ? "dev@example.com" : undefined },
+      { info: P("auth", "Auth (Auth.js / sessions)", "auth", "Runs in your app; no service, no cost.", false), connected: true },
+      { info: P("vercel", "Vercel", "hosting", "Hobby: 100 deployments a day, 100 GB transfer a month."), connected: connected.has("vercel"), account: connected.has("vercel") ? "dev" : undefined },
+    ],
+    resources,
+    env: Object.entries(envState).map(([key, e]) => ({ key, ...e })).sort((a, b) => a.key.localeCompare(b.key)),
+    envFile: ".env.local",
+    plans: planList(),
+  });
+  if (hash.includes("deployed")) {
+    resources = [...resources, { provider: "neon", kind: "database", id: "p", name: "next-rag", url: "https://console.neon.tech" }, { provider: "vercel", kind: "project", id: "prj", name: "next-rag" }, { provider: "vercel", kind: "deployment", id: "dpl", name: "3f9c2a7", url: "https://next-rag-dev.vercel.app" }];
+    envState.DATABASE_URL = { local: true, host: true };
+    envState.ANTHROPIC_API_KEY = { local: true, host: true };
+  }
+  const shipItems = (): ShipItem[] => {
+    const env = infraStatus().env;
+    const hostMissing = env.filter((e) => e.host === false).map((e) => e.key);
+    const localMissing = env.filter((e) => !e.local).map((e) => e.key);
+    return [
+      { id: "secrets", title: "No secrets in git", status: "pass", detail: "42 tracked files checked." },
+      { id: "pushed", title: "Code is on GitHub", status: "pass", detail: "main matches dev/next-rag." },
+      hostMissing.length ? { id: "env", title: "Env vars set everywhere", status: "fail", detail: `Missing on the host: ${hostMissing.join(", ")}. The live app will fail where it reads them.`, fix: "Accept “Set env vars on Vercel” under Next steps on the Ship screen (or `wb provision`)." } : localMissing.length ? { id: "env", title: "Env vars set everywhere", status: "warn", detail: `Not set in .env.local: ${localMissing.join(", ")}.`, fix: "Provision them under Next steps on the Ship screen (or `wb provision`)." } : { id: "env", title: "Env vars set everywhere", status: env.some((e) => e.host === null) ? "warn" : "pass", detail: env.some((e) => e.host === null) ? "All set locally; no host to check yet." : "All 2 set locally and on the host." },
+      { id: "env-example", title: ".env.example lists every key", status: "pass", detail: "2 keys listed." },
+      { id: "install", title: "A fresh install works", status: "pass", detail: "package-lock.json committed; every import is declared." },
+      { id: "leftovers", title: "No debug prints or unfinished stubs", status: "warn", detail: "1 debug print, 1 unfinished stub.", fix: "Open Cleanup to remove them safely." },
+      { id: "design", title: "Accessible, not generic", status: "warn", detail: "1 accessibility problem (img-alt), 2 style warnings.", fix: "See Design lint below for each one and why it matters." },
+      { id: "free-tier", title: "Room left on free tiers", status: connected.has("neon") ? "pass" : "skip", detail: connected.has("neon") ? "Neon compute 12.4/100 CU-hours this month; Vercel deployments today 3/100 today." : "No connected services to measure yet." },
+      { id: "checks", title: "Tests and build pass", status: "pass", detail: "npm run typecheck 4.1s, npm run test 2.3s, npm run build 18.7s." },
+    ];
+  };
+  const design: DesignFinding[] = [
+    { rule: "img-alt", severity: "error", file: "src/app/page.tsx", line: 14, message: "Image without alt text.", fix: 'Describe the image in alt, or use alt="" if it is decoration.' },
+    { rule: "ai-gradient", severity: "warn", file: "src/app/page.tsx", line: 6, message: "Indigo-to-purple gradient: the default look of generated apps.", fix: "Use one brand colour, flat, and save gradients for something that means something. A Workbench theme gives you a palette." },
+    { rule: "default-font", severity: "warn", file: "src/app/layout.tsx", line: 2, message: "Only a default sans font (Inter, Arial or the system font).", fix: "Pair a display face for headings with a readable body face; every Workbench theme does." },
+  ];
+  /** Show one of Workbench's own cards in the step stack and wait for the answer. */
+  const ownCard = async (over: Partial<StepCard>): Promise<CardAnswer> => {
+    const c = card({ tool: "Provision", risk: "high", reason: "creates or changes resources in your cloud accounts", ...over });
+    const a = await new Promise<CardAnswer>((resolve) => {
+      waiting = resolve;
+      emit({ type: "card", card: c });
+    });
+    emit({ type: "decided", card: { ...c, status: a.kind === "accept" || a.kind === "edit" ? "accepted" : a.kind === "self" ? "self" : "rejected" } });
+    return a;
+  };
 
   const api: WorkbenchApi = {
     async pickProject() {
@@ -225,6 +288,71 @@ export function mockApi(): WorkbenchApi {
     async cleanIgnore(id) {
       findings = findings.filter((f) => f.id !== id);
       return scanResult();
+    },
+    async infraStatus() {
+      return infraStatus();
+    },
+    async meters(): Promise<Meter[]> {
+      if (!connected.has("neon")) return [];
+      return [
+        { provider: "neon", label: "Neon compute", used: 12.4, limit: 100, unit: "CU-hours", period: "monthly" },
+        { provider: "neon", label: "Neon storage", used: 86, limit: 1024, unit: "MB", period: "never" },
+        { provider: "vercel", label: "Vercel deployments today", used: 3, limit: 100, unit: "deploys", period: "daily" },
+      ];
+    },
+    async connectAccount(id) {
+      await sleep(300);
+      connected.add(id);
+      return infraStatus();
+    },
+    async disconnectAccount(id) {
+      connected.delete(id);
+      return infraStatus();
+    },
+    async provision() {
+      for (const plan of planList()) {
+        const lines = [...plan.creates.map((c) => `+ creates  ${c}`), ...(plan.env.length ? [`+ env      ${plan.env.join(", ")}  →  ${plan.envTargets.map((t) => (t === "local" ? ".env.local" : "host")).join(" and ")}`] : []), `  cost     ${plan.cost}`, ...(plan.undo ? [`  undo     ${plan.undo}`] : [])];
+        const a = await ownCard({ title: plan.title, what: plan.what, preview: lines.join("\n"), files: plan.env.length && plan.envTargets.includes("local") ? [".env.local", ".env.example"] : [] });
+        if (a.kind !== "accept") continue;
+        await sleep(400);
+        if (plan.provider === "neon") {
+          connected.add("neon");
+          resources = [...resources, { provider: "neon", kind: "database", id: "p", name: "next-rag", url: "https://console.neon.tech" }];
+          envState.DATABASE_URL.local = true;
+        } else if (plan.action === "create-project") {
+          resources = [...resources, { provider: "vercel", kind: "project", id: "prj", name: "next-rag" }];
+          for (const e of Object.values(envState)) e.host = false;
+        } else for (const e of Object.values(envState)) if (e.local) e.host = true;
+        emit({ type: "infra", ok: true, summary: plan.title.replace(/^Create/, "Created").replace(/^Set/, "Set") + "." });
+      }
+      return infraStatus();
+    },
+    async shipCheck(quick): Promise<ShipReport> {
+      const items: ShipItem[] = [];
+      for (const it of shipItems()) {
+        if (it.id === "checks" && quick) it.status = "skip";
+        await sleep(it.id === "checks" ? 900 : 120);
+        items.push(it);
+        emit({ type: "ship", item: it });
+      }
+      return { items, ready: !items.some((i) => i.status === "fail"), checks: [], ms: 2400 };
+    },
+    async deploy() {
+      const a = await ownCard({ tool: "Deploy", title: "Deploy main (3f9c2a7) to production", what: "Ship check passed. Vercel builds this commit from GitHub and puts it live.", reason: "puts this version live for your users", preview: shipItems().map((i) => `${i.status === "pass" ? "✓" : i.status === "fail" ? "✗" : "!"} ${i.title}: ${i.detail}`).join("\n") });
+      if (a.kind !== "accept") return { ok: false, message: "Not deployed." };
+      for (const state of ["QUEUED", "BUILDING", "READY"]) {
+        await sleep(600);
+        emit({ type: "deploy", state, url: "https://next-rag-dev.vercel.app" });
+      }
+      resources = [...resources.filter((r) => r.kind !== "deployment"), { provider: "vercel", kind: "deployment", id: "dpl", name: "3f9c2a7", url: "https://next-rag-dev.vercel.app" }];
+      return { ok: true, url: "https://next-rag-dev.vercel.app", state: "READY", message: "Live at https://next-rag-dev.vercel.app" };
+    },
+    async designLint() {
+      return design;
+    },
+    async applyTheme(id) {
+      const a = await ownCard({ tool: "Write", risk: "low", reason: "changes a file", title: "Write src/app/theme.css", what: `Add the ${id} theme tokens`, files: ["src/app/theme.css"] });
+      return a.kind === "accept" ? { ok: true, path: "src/app/theme.css", message: 'Wrote src/app/theme.css. Import it once in your root layout: import "./theme.css";' } : { ok: false, message: "Not applied." };
     },
     async settings() {
       return settings;

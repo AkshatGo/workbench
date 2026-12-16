@@ -83,7 +83,7 @@ export async function shipCheck(infra: Infra, opts: ShipOptions = {}): Promise<S
   }
   add(
     !ctx.github
-      ? { id: "pushed", title: "Code is on GitHub", status: "warn", detail: "No GitHub remote yet.", fix: "Accept the “Create private GitHub repo” step on the Infra panel." }
+      ? { id: "pushed", title: "Code is on GitHub", status: "warn", detail: "No GitHub remote yet.", fix: "Accept the “Create private GitHub repo” step under Next steps on the Ship screen (or `wb provision`)." }
       : ahead > 0 || ahead < 0
         ? { id: "pushed", title: "Code is on GitHub", status: "fail", detail: ahead > 0 ? `${ahead} commit${ahead === 1 ? "" : "s"} not pushed to ${ctx.github.owner}/${ctx.github.repo}.` : `${ctx.branch} has no upstream branch.`, fix: `Push ${ctx.branch}; the deploy builds from GitHub. Deploy pushes it for you.` }
         : { id: "pushed", title: "Code is on GitHub", status: dirty ? "warn" : "pass", detail: dirty ? "Pushed, but you have uncommitted changes that will not ship." : `${ctx.branch} matches ${ctx.github.owner}/${ctx.github.repo}.`, fix: dirty ? "Commit what should ship, or stash it." : undefined },
@@ -101,9 +101,9 @@ export async function shipCheck(infra: Infra, opts: ShipOptions = {}): Promise<S
     needed.length === 0
       ? { id: "env", title: "Env vars set everywhere", status: "pass", detail: "The code reads no env vars." }
       : missingHost.length
-        ? { id: "env", title: "Env vars set everywhere", status: "fail", detail: `Missing on the host: ${missingHost.join(", ")}. The live app will fail where it reads them.`, fix: "Accept “Set env vars on Vercel” on the Infra panel." }
+        ? { id: "env", title: "Env vars set everywhere", status: "fail", detail: `Missing on the host: ${missingHost.join(", ")}. The live app will fail where it reads them.`, fix: "Accept “Set env vars on Vercel” under Next steps on the Ship screen (or `wb provision`)." }
         : missingLocal.length
-          ? { id: "env", title: "Env vars set everywhere", status: "warn", detail: `Not set in ${status.envFile}: ${missingLocal.join(", ")}.`, fix: `Add them to ${status.envFile}, or provision them on the Infra panel.` }
+          ? { id: "env", title: "Env vars set everywhere", status: "warn", detail: `Not set in ${status.envFile}: ${missingLocal.join(", ")}.`, fix: `Add them to ${status.envFile}, or provision them under Next steps on the Ship screen (or wb provision).` }
           : { id: "env", title: "Env vars set everywhere", status: needed.some((e) => e.host === null) ? "warn" : "pass", detail: needed.some((e) => e.host === null) ? `All ${needed.length} set locally; no host to check yet.` : `All ${needed.length} set locally and on the host.` },
   );
   add(

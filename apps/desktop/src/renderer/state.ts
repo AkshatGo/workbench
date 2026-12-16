@@ -64,7 +64,12 @@ export function sessionReducer(s: SessionState, e: UiEvent | { type: "reset" }):
       };
     case "error":
       return { ...s, running: false, pending: [], result: { ok: false, summary: e.message }, log: trim([...s.log, { kind: "err", text: e.message }]) };
+    case "infra":
+      return { ...s, log: trim([...s.log, { kind: e.ok ? "sys" : "err", text: e.summary }]) };
     case "clean":
+    case "ship":
+    case "ship-check":
+    case "deploy":
       return s;
   }
 }

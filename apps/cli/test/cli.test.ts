@@ -82,4 +82,22 @@ describe("wb CLI", () => {
     expect(existsSync(path.join(dir, "src/lib/summary.js"))).toBe(false);
     expect(g("log", "-1", "--format=%s")).toMatch(/^Cleanup: \d+ fixes/);
   });
+
+  it("shows infra status, runs a quick ship check, lints design and lists themes, all offline", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "wb-ship-"));
+    cpSync(path.join(FIX, "next-rag"), dir, { recursive: true });
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    const infra = wb(["infra", "-C", dir]).stdout;
+    expect(infra).toContain("wb connect neon");
+    expect(infra).toContain("neon:create-database");
+    expect(infra).toMatch(/DATABASE_URL\s+local missing/);
+    const ship = wb(["ship", "--quick", "-C", dir]);
+    expect(ship.stdout).toContain("✓ No secrets in git");
+    expect(ship.stdout).toContain("! Env vars set everywhere");
+    expect(wb(["design", "-C", dir]).stdout).toContain("No design problems found.");
+    expect(wb(["theme", "list"]).stdout).toMatch(/drafting[\s\S]*ledger[\s\S]*signal/);
+  });
 });

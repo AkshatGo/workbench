@@ -61,6 +61,12 @@ export const IconClean = (p: P) => (
     <path d="M6 17.5l1.5-3M9 17.5l1-2.5" />
   </S>
 );
+export const IconShip = (p: P) => (
+  <S {...p}>
+    <path d="M10 13.5V3M6 7l4-4 4 4" />
+    <path d="M3 13.5v3.5h14v-3.5" />
+  </S>
+);
 /** The Workbench mark: a set square over a rule. */
 export const Mark = ({ size = 28 }: P) => (
   <svg width={size} height={size} viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth={1.5} aria-label="Workbench">

@@ -6,6 +6,7 @@
 import type { BuildMap } from "@workbench/map";
 import type { CardAnswer, Mode, StepCard } from "@workbench/core";
 import type { CheckResult, Finding, FixReport, QuarantineResult, ScanResult } from "@workbench/cleanup";
+import type { DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport } from "@workbench/infra";
 
 export type { BuildMap, CardAnswer, CheckResult, Finding, Mode, QuarantineResult, ScanResult, StepCard };
 export { KIND_LABEL } from "@workbench/cleanup/labels";
@@ -66,9 +67,16 @@ export type UiEvent =
   | { type: "clean"; phase: "check-start"; name: string; command: string }
   | { type: "clean"; phase: "check-done"; result: CheckResult }
   | { type: "clean"; phase: "baseline"; name: string }
-  | { type: "clean"; phase: "done"; result: QuarantineResult };
+  | { type: "clean"; phase: "done"; result: QuarantineResult }
+  /** Ship check items as they are decided, and the project's checks as they run. */
+  | { type: "ship"; item: ShipItem }
+  | { type: "ship-check"; name: string; command: string; ok?: boolean }
+  /** A provisioning step finished (or was skipped). Never carries values. */
+  | { type: "infra"; ok: boolean; summary: string }
+  | { type: "deploy"; state: string; url?: string; message?: string };
 
-export type { FixReport };
+export type { FixReport, DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport };
+export { THEMES, type Theme } from "@workbench/infra/themes";
 
 export interface FileView {
   path: string;
@@ -100,6 +108,20 @@ export interface WorkbenchApi {
   cleanApply(ids: string[]): Promise<QuarantineResult>;
   /** Mark a finding as not junk; it is not raised again. */
   cleanIgnore(id: string): Promise<ScanResult>;
+  /** Accounts, resources, env (names only), next steps. */
+  infraStatus(): Promise<InfraStatus>;
+  meters(): Promise<Meter[]>;
+  /** Check a token with the provider and keep it in the OS keychain. */
+  connectAccount(id: ProviderId, token: string): Promise<InfraStatus>;
+  disconnectAccount(id: ProviderId): Promise<InfraStatus>;
+  /** Run the next steps; each shows up as a card in the step stack first. */
+  provision(ids?: string[]): Promise<InfraStatus>;
+  shipCheck(quick?: boolean): Promise<ShipReport>;
+  /** Ship check (unless one just ran), then a Deploy card, then push, build and wait. */
+  deploy(): Promise<DeployResult>;
+  designLint(): Promise<DesignFinding[]>;
+  /** Write a starter theme through a card. */
+  applyTheme(id: string): Promise<{ ok: boolean; path?: string; message: string }>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -126,6 +148,15 @@ export const CHANNELS = [
   "cleanScan",
   "cleanApply",
   "cleanIgnore",
+  "infraStatus",
+  "meters",
+  "connectAccount",
+  "disconnectAccount",
+  "provision",
+  "shipCheck",
+  "deploy",
+  "designLint",
+  "applyTheme",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;

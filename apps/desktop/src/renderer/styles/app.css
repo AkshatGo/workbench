@@ -969,3 +969,220 @@ h3 {
     animation: none;
   }
 }
+
+/* ---------- ship ---------- */
+.ship {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+.ship .cleanup-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: var(--hair) solid var(--rule);
+  padding-bottom: 12px;
+}
+.ship-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 0 32px;
+  padding: 0 24px 32px;
+}
+.ship-col {
+  min-width: 0;
+}
+.section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ship .title {
+  font-weight: 500;
+}
+.ship .evidence {
+  font-size: var(--fs-s);
+  color: var(--ink-2);
+}
+.ship .meta {
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.ship .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+.account {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: var(--hair) dashed var(--rule);
+}
+.account .dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+}
+.account .dot.on {
+  border-color: var(--mine);
+  background: var(--mine);
+}
+.tokenform {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tokenform input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border: var(--hair) solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+.plan {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: var(--hair) dashed var(--rule);
+}
+.agent-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border: 1.5px solid var(--agent);
+  border-radius: 50%;
+}
+.envtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-s);
+}
+.envtable th {
+  text-align: left;
+  padding: 4px 0;
+  border-bottom: var(--hair) solid var(--rule);
+}
+.envtable td {
+  padding: 5px 0;
+  border-bottom: var(--hair) dashed var(--rule);
+}
+.envtable .ok,
+.meter .ok {
+  color: var(--mine);
+}
+.envtable .warn {
+  color: var(--warn);
+}
+.envtable .bad {
+  color: var(--fail);
+}
+.meter {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+  font-size: var(--fs-s);
+}
+.meter .bar {
+  height: 8px;
+  border: var(--hair) solid var(--rule-strong);
+  position: relative;
+}
+.meter .bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+.meter .bar i.ok {
+  background: var(--mine);
+}
+.meter .bar i.warn {
+  background: var(--warn);
+}
+.meter .bar i.bad {
+  background: var(--fail);
+}
+.shipitem {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: var(--hair) dashed var(--rule);
+}
+.shipitem > i {
+  font-style: normal;
+  font-family: var(--font-mono);
+}
+.shipitem.pass > i {
+  color: var(--mine);
+}
+.shipitem.warn > i,
+.shipitem .warn {
+  color: var(--warn);
+}
+.shipitem.fail > i,
+.shipitem .bad {
+  color: var(--fail);
+}
+.shipitem.fail .title {
+  color: var(--fail);
+}
+.shipitem.skip > i {
+  color: var(--ink-3);
+}
+.shipitem.running > i {
+  color: var(--agent);
+  animation: blink 1s steps(2) infinite;
+}
+.shipitem .fix {
+  margin-top: 2px;
+  font-size: var(--fs-s);
+}
+.themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 6px;
+}
+.themecard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.themecard .swatch {
+  width: 100%;
+  height: 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: var(--hair) solid;
+  font-size: var(--fs-l);
+}
+.themecard .swatch b {
+  width: 14px;
+  height: 14px;
+  border: var(--hair) solid;
+}
+
+.diff.wrap div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}

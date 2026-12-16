@@ -1,19 +1,21 @@
 import type { AgentStatus, BuildMap, Mode, ProjectInfo } from "../../shared/api.ts";
-import { IconClean, IconMap, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
+import { IconClean, IconMap, IconShip, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
 
 interface RailProps {
   view: string;
   onView: (v: "steps" | "timeline") => void;
-  main: "map" | "clean";
-  onMain: (m: "map" | "clean") => void;
+  main: "map" | "clean" | "ship";
+  onMain: (m: "map" | "clean" | "ship") => void;
   pending: number;
   /** Findings worth cleaning; null while the first scan runs. */
   junk: number | null;
+  /** Ship check failures from the last run; null before the first. */
+  shipFails: number | null;
   onSettings: () => void;
   onHome: () => void;
 }
 
-export function Rail({ view, onView, main, onMain, pending, junk, onSettings, onHome }: RailProps) {
+export function Rail({ view, onView, main, onMain, pending, junk, shipFails, onSettings, onHome }: RailProps) {
   return (
     <nav className="rail" aria-label="Workbench">
       <button className="mark" onClick={onHome} title="Home" aria-label="Home" style={{ border: 0 }}>
@@ -27,6 +29,14 @@ export function Rail({ view, onView, main, onMain, pending, junk, onSettings, on
         {!!junk && (
           <span className="count" style={{ color: "var(--warn)" }}>
             {junk}
+          </span>
+        )}
+      </button>
+      <button aria-current={main === "ship" ? "page" : undefined} onClick={() => onMain("ship")} title={shipFails ? `Ship: ${shipFails} to fix` : "Ship: infra, checks, deploy"} aria-label={shipFails ? `Ship, ${shipFails} to fix` : "Ship"}>
+        <IconShip />
+        {!!shipFails && (
+          <span className="count" style={{ color: "var(--fail)" }}>
+            {shipFails}
           </span>
         )}
       </button>

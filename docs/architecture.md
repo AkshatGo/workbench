@@ -35,10 +35,22 @@
 3. **Fixes are checked, not guessed.** Each fix carries the text it expects to remove; if the code moved, the fix is skipped. Line edits are applied bottom-up per file. Package removal edits `package.json` in place (formatting kept), `pyproject.toml` (PEP 621 and Poetry) and `requirements.txt`.
 4. **Quarantine.** Fixes are applied in a separate worktree on a `workbench/cleanup-*` branch and committed as one checkpoint. The project's own checks run there (`typecheck`, `test`, `build` scripts with the detected package manager; `compileall` plus pytest or unittest for Python, using the project's `.venv` if there is one). A failing check is re-run on the original code: if it failed there too, it does not block. Only then is the branch fast-forwarded into the developer's branch; otherwise the tree is untouched and the attempt stays on its branch for inspection.
 
+## Infra and Ship
+
+`packages/infra` puts the developer's own cloud accounts behind one `Provider` interface (`verify`, `plans`, `run`, `meter`). Providers today: GitHub (private repo, push), Neon (Postgres), auth (a generated `AUTH_SECRET` or `SECRET_KEY`, plus manual OAuth keys) and Vercel (project, env sync, deployments).
+
+1. **Tokens** are verified against the provider, then stored in the OS keychain as `token:<provider>`. HTTP errors are redacted (the token is replaced with `[token]`) and carry a plain hint for 401, 403, 402 and 429.
+2. **Plans, not actions.** `Infra.plans()` reads the project (language, framework, data layer, what env is already set, what exists in `.git/workbench/infra.json`) and proposes only what is missing. Each plan becomes a step card through the same gate: the policy returns `ask`/high risk for every `Provision` and `Deploy`, in every mode. The card's preview lists what is created, the env names it sets, the cost and the undo; the developer may edit the name and region only. Plans are recomputed after each step.
+3. **Env.** Values are written to `.env.local` for Next.js (else `.env`) with mode 0600, `.gitignore` is checked, names are added to `.env.example`, and the result is one checkpoint. When a host is linked, new keys are pushed to it encrypted. Values never appear on a card, in the UI, in state or in a log.
+4. **Push** uses a per-command `http.extraheader` through `GIT_CONFIG_*` environment variables, so the token is never in argv or `.git/config`.
+5. **Ship check** runs secrets, pushed, env, env-example, install, leftovers, design, free-tier and the project's own checks (shared with Cleanup's quarantine). **Deploy** runs it, shows a high-risk card, pushes, creates a Vercel production deployment from the Git source and polls it to `READY` or `ERROR`.
+6. **Design lint and themes.** Rules for the default generated look; themes are plain data (`@workbench/infra/themes`, safe for the renderer) rendered to CSS variables for light and dark, with Tailwind v4 `@theme` mapping.
+
 ## Known gaps, tracked for later stages
 
 * The Claude SDK adapter has been tested against a scripted stand-in for the SDK, not yet against the live API (needs a key). Same for the Claude Code, Codex and Gemini presets.
 * Commands run by the built-in agent are gated but not yet sandboxed at the OS level; the SDK sandbox setting is next.
 * Map edges are file-level: two routes in one file share connections.
 * Cleanup removes a package from the manifest but does not rewrite the lockfile; run your install afterwards. Deleting an unused Python function can leave an import it used unused; the next scan reports it.
+* Providers are tested against a recorded fake of each API, not yet live (no tokens in CI). Render, Supabase and Railway adapters come later.
 * An MCP server exposing Workbench (map, gate, step cards) to any MCP-capable agent is planned so agents can ask Workbench directly.

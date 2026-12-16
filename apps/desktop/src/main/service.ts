@@ -25,6 +25,7 @@ import {
 } from "@workbench/core";
 import { buildMap, type BuildMap } from "@workbench/map";
 import { IgnoreStore, quarantine, scan, type QuarantineResult, type ScanResult } from "@workbench/cleanup";
+import { applyTheme, deploy, designLint, Infra, providerById, shipCheck, type DeployResult, type Fetch, type InfraStatus, type ProviderId, type ShipReport } from "@workbench/infra";
 import { DEFAULT_SETTINGS, type AgentStatus, type FileView, type ProjectInfo, type Settings, type StartSession, type TimelineItem, type UiEvent } from "../shared/api.ts";
 
 const MAX_VIEW_BYTES = 512 * 1024;
@@ -37,6 +38,8 @@ export interface ServiceDeps {
   /** Override agents (tests). */
   agents?: (apiKey: string | undefined) => AgentAdapter[];
   hookCommand?: string;
+  /** Override network calls to providers (tests). */
+  fetch?: Fetch;
 }
 
 export class WorkbenchService {
@@ -47,6 +50,10 @@ export class WorkbenchService {
   private mapCache: BuildMap | null = null;
   private scanCache: { head: string; result: ScanResult } | null = null;
   private cleaning = false;
+  /** Cards from Workbench's own steps (provisioning, deploy, themes), answered in the same step stack. */
+  private ownApprover = new PendingApprover((card) => this.deps.emit({ type: "card", card }));
+  private infraBusy = false;
+  private lastShip: { head: string; report: ShipReport } | null = null;
 
   constructor(private deps: ServiceDeps) {}
 
@@ -135,6 +142,7 @@ export class WorkbenchService {
     const root = this.requireRoot();
     if (this.session) throw new Error("A session is already running.");
     if (this.cleaning) throw new Error("Wait for the cleanup checks to finish.");
+    if (this.infraBusy) throw new Error("Wait for the infra step to finish.");
     if (typeof s?.task !== "string" || !s.task.trim()) throw new Error("Describe the task first.");
     const agent = (await this.agentList()).find((a) => a.id === s.agent);
     if (!agent) throw new Error(`Unknown agent ${s.agent}.`);
@@ -176,8 +184,15 @@ export class WorkbenchService {
   }
 
   async answerCard(cardId: string, answer: CardAnswer): Promise<boolean> {
-    if (!this.approver || typeof cardId !== "string") return false;
-    return this.approver.answer(cardId, validAnswer(answer));
+    if (typeof cardId !== "string") return false;
+    const a = validAnswer(answer);
+    const own = this.ownApprover.pending().find((c) => c.id === cardId);
+    if (own && this.ownApprover.answer(cardId, a)) {
+      this.deps.emit({ type: "decided", card: { ...own, status: a.kind === "accept" || a.kind === "edit" ? "accepted" : a.kind === "self" ? "self" : "rejected" } });
+      return true;
+    }
+    if (!this.approver) return false;
+    return this.approver.answer(cardId, a);
   }
 
   async answerQuestion(cardId: string, text: string): Promise<void> {
@@ -253,6 +268,106 @@ export class WorkbenchService {
     return result;
   }
 
+  // ---------- infra, ship, deploy ----------
+  private infra(): Infra {
+    return new Infra({ root: this.requireRoot(), keys: this.deps.keys, approver: this.ownApprover, fetch: this.deps.fetch });
+  }
+
+  private async exclusive<T>(what: string, fn: () => Promise<T>): Promise<T> {
+    if (this.session) throw new Error(`Stop the session before ${what}.`);
+    if (this.cleaning) throw new Error("Wait for the cleanup checks to finish.");
+    if (this.infraBusy) throw new Error("Another infra step is running.");
+    this.infraBusy = true;
+    try {
+      return await fn();
+    } finally {
+      this.infraBusy = false;
+      this.mapCache = null;
+      this.scanCache = null;
+    }
+  }
+
+  async infraStatus(): Promise<InfraStatus> {
+    return this.infra().status();
+  }
+
+  async meters() {
+    return this.infra().meter();
+  }
+
+  async connectAccount(id: ProviderId, token: string): Promise<InfraStatus> {
+    if (!providerById(id)?.info.token || typeof token !== "string") throw new Error("Unknown account.");
+    await this.infra().connect(id, token);
+    return this.infraStatus();
+  }
+
+  async disconnectAccount(id: ProviderId): Promise<InfraStatus> {
+    if (!providerById(id)) throw new Error("Unknown account.");
+    await this.infra().disconnect(id);
+    return this.infraStatus();
+  }
+
+  async provision(ids?: string[]): Promise<InfraStatus> {
+    const only = Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : undefined;
+    return this.exclusive("provisioning", async () => {
+      const infra = new Infra({
+        root: this.requireRoot(),
+        keys: this.deps.keys,
+        approver: this.ownApprover,
+        fetch: this.deps.fetch,
+        onEvent: (e) => {
+          if (e.type === "result") this.deps.emit({ type: "infra", ok: e.result.ok, summary: e.result.summary });
+          if (e.type === "error") this.deps.emit({ type: "infra", ok: false, summary: e.message });
+        },
+      });
+      await infra.provision(only?.length ? only : undefined);
+      return infra.status();
+    });
+  }
+
+  async shipCheck(quick = false): Promise<ShipReport> {
+    return this.exclusive("a Ship check", async () => {
+      const root = this.requireRoot();
+      const report = await shipCheck(this.infra(), {
+        quick: quick === true,
+        onEvent: (e) => {
+          if (e.type === "item") this.deps.emit({ type: "ship", item: e.item });
+          else if (e.type === "check-start") this.deps.emit({ type: "ship-check", name: e.name, command: e.command });
+          else if (e.type === "check-done") this.deps.emit({ type: "ship-check", name: e.result.name, command: e.result.command, ok: e.result.ok });
+        },
+      });
+      if (!quick) this.lastShip = { head: (await git(root, ["rev-parse", "HEAD"])).trim(), report };
+      return report;
+    });
+  }
+
+  async deploy(): Promise<DeployResult> {
+    const root = this.requireRoot();
+    const head = (await git(root, ["rev-parse", "HEAD"])).trim();
+    const report = this.lastShip?.head === head ? this.lastShip.report : undefined;
+    return this.exclusive("deploying", () =>
+      deploy(this.infra(), {
+        approver: this.ownApprover,
+        report,
+        onEvent: (e) => {
+          if (e.type === "ship") for (const item of e.report.items) this.deps.emit({ type: "ship", item });
+          if (e.type === "pushing") this.deps.emit({ type: "deploy", state: "PUSHING" });
+          if (e.type === "state") this.deps.emit({ type: "deploy", state: e.status.state, url: e.status.url });
+          if (e.type === "done") this.deps.emit({ type: "deploy", state: e.result.ok ? "READY" : "STOPPED", url: e.result.url, message: e.result.message });
+        },
+      }),
+    );
+  }
+
+  async designLint() {
+    return designLint(this.requireRoot());
+  }
+
+  async applyTheme(id: string) {
+    if (typeof id !== "string") throw new Error("Unknown theme.");
+    return this.exclusive("applying a theme", () => applyTheme(this.requireRoot(), id, this.ownApprover));
+  }
+
   // ---------- ownership ----------
   async owners(): Promise<string[]> {
     return new OwnerStore(this.requireRoot()).list();
@@ -297,7 +412,7 @@ function validAnswer(a: CardAnswer): CardAnswer {
       return note ? { kind: "self", note } : { kind: "self" };
     case "edit": {
       const input: Record<string, unknown> = {};
-      for (const k of ["content", "new_string"]) if (typeof a.input?.[k] === "string") input[k] = a.input[k];
+      for (const k of ["content", "new_string", "name", "region_id"]) if (typeof a.input?.[k] === "string") input[k] = a.input[k];
       return Object.keys(input).length ? { kind: "edit", input } : { kind: "reject" };
     }
     default:

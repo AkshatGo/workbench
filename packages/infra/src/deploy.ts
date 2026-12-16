@@ -39,8 +39,8 @@ export async function deploy(infra: Infra, opts: DeployOptions): Promise<DeployR
   const finish = (r: DeployResult) => (opts.onEvent?.({ type: "done", result: r }), r);
   const ctx = await infra.context();
   const rc = await infra.runContext(ctx, "vercel");
-  if (!rc.token) return finish({ ok: false, message: "Connect Vercel first (Infra panel)." });
-  if (!ctx.github || !ctx.resources.some((r) => r.provider === "vercel" && r.kind === "project")) return finish({ ok: false, message: "Create the GitHub repo and the Vercel project first (Infra panel)." });
+  if (!rc.token) return finish({ ok: false, message: "Connect Vercel first (Ship screen, or `wb connect`)." });
+  if (!ctx.github || !ctx.resources.some((r) => r.provider === "vercel" && r.kind === "project")) return finish({ ok: false, message: "Create the GitHub repo and the Vercel project first (Ship screen, or `wb provision`)." });
 
   const report = opts.report ?? (await shipCheck(infra));
   opts.onEvent?.({ type: "ship", report });

@@ -17,6 +17,7 @@
     "@fontsource/space-grotesk": "^5.3.1",
     "@workbench/cleanup": "*",
     "@workbench/core": "*",
+    "@workbench/infra": "*",
     "@workbench/map": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

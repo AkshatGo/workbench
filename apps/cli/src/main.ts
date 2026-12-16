@@ -20,6 +20,7 @@ import {
 } from "@workbench/core";
 import { buildMap, renderText } from "@workbench/map";
 import { IgnoreStore, KIND_LABEL, quarantine, scan, type Finding, type Fix } from "@workbench/cleanup";
+import { applyTheme, deploy, designLint, Infra, meterText, providerById, shipCheck, THEMES, type ProviderId, type ShipItem } from "@workbench/infra";
 import { TerminalApprover } from "./approver.ts";
 import { c, renderCard } from "./ui.ts";
 
@@ -239,6 +240,160 @@ program
     }
     for (const s of result.skipped) console.log(c.warn(`\n${s.tool} did not run: `) + c.dim(s.reason));
     if (result.findings.some((f) => f.fix)) console.log(c.dim(`\nClean: wb clean --fix <id> …   or   wb clean --fix-safe   ·   Keep: wb clean --ignore <id>`));
+  });
+
+async function infraFor(root: string, approver = new TerminalApprover()): Promise<Infra> {
+  return new Infra({ root, keys: await openKeyStore({ dir: CONFIG_DIR }), approver });
+}
+
+const SHIP_MARK = { pass: c.mine("✓"), warn: c.warn("!"), fail: c.fail("✗"), skip: c.dim("–") } as const;
+const printShip = (i: ShipItem) => {
+  console.log(`${SHIP_MARK[i.status]} ${i.title.padEnd(38)} ${c.dim(i.detail)}`);
+  if (i.fix && i.status !== "pass") console.log(`  ${" ".repeat(38)} ${i.status === "fail" ? c.fail("→") : c.warn("→")} ${i.fix}`);
+};
+
+program
+  .command("infra")
+  .description("Show connected accounts, what was provisioned, env vars and the next steps")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (o: { dir: string }) => {
+    const root = await projectRoot(o.dir);
+    const s = await (await infraFor(root)).status();
+    console.log(c.bold("ACCOUNTS"));
+    for (const p of s.providers) console.log(`  ${p.connected ? c.mine("●") : c.dim("○")} ${p.info.name.padEnd(26)} ${p.connected ? (p.account ?? "") : c.dim(`wb connect ${p.info.id}`)}  ${c.dim(p.info.freeTier)}`);
+    console.log(c.bold("\nRESOURCES"));
+    if (!s.resources.length) console.log(c.dim("  none yet"));
+    for (const r of s.resources) console.log(`  ${r.provider.padEnd(8)} ${r.kind.padEnd(11)} ${r.name}  ${c.dim(r.url ?? "")}`);
+    console.log(c.bold(`\nENV`) + c.dim(`  (values in ${s.envFile}, never shown)`));
+    if (!s.env.length) console.log(c.dim("  the code reads no env vars"));
+    for (const e of s.env) console.log(`  ${e.key.padEnd(28)} local ${e.local ? c.mine("set") : c.warn("missing")}   host ${e.host === null ? c.dim("–") : e.host ? c.mine("set") : c.fail("missing")}`);
+    console.log(c.bold("\nNEXT STEPS"));
+    if (!s.plans.length) console.log(c.dim("  nothing to provision"));
+    for (const p of s.plans) console.log(`  ${c.agent("○")} ${p.title}  ${c.dim(p.id)}`);
+    if (s.plans.length) console.log(c.dim("\nRun them (one card each): wb provision"));
+  });
+
+program
+  .command("connect")
+  .description("Connect an account (github, neon, vercel): checks the token, then keeps it in the OS keychain")
+  .argument("<provider>")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (id: string, o: { dir: string }) => {
+    const p = providerById(id);
+    if (!p?.info.token) {
+      console.error(c.fail(`Unknown account "${id}".`) + " Use github, neon or vercel.");
+      process.exit(2);
+    }
+    console.log(c.dim(`Make a token at ${p.info.token.url} (${p.info.token.scopes}).`));
+    let value = "";
+    if (process.stdin.isTTY) {
+      process.stdout.write(`Paste the ${p.info.name} token (input hidden), then press Enter: `);
+      value = await readHidden();
+    } else for await (const chunk of process.stdin) value += chunk;
+    const root = await projectRoot(o.dir);
+    try {
+      const account = await (await infraFor(root)).connect(id as ProviderId, value);
+      console.log(`${c.mine("✓ connected")} ${p.info.name} as ${account.name}`);
+    } catch (e) {
+      console.error(c.fail((e as Error).message));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("provision")
+  .description("Create what the project needs (repo, database, secrets, host), one card per step")
+  .argument("[ids...]", "only these steps (see `wb infra`)")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (ids: string[], o: { dir: string }) => {
+    const root = await projectRoot(o.dir);
+    const infra = await infraFor(root);
+    const results = await infra.provision(ids.length ? ids : undefined);
+    if (!results.length) console.log(c.dim("Nothing to provision."));
+    for (const r of results) console.log(`${r.ok ? c.mine("✓") : c.dim("–")} ${r.summary}`);
+  });
+
+program
+  .command("meter")
+  .description("Usage against each free tier")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (o: { dir: string }) => {
+    const meters = await (await infraFor(await projectRoot(o.dir))).meter();
+    if (!meters.length) console.log(c.dim("No connected services with usage to show."));
+    for (const m of meters) {
+      const pct = m.used / m.limit;
+      const bar = "█".repeat(Math.min(20, Math.round(pct * 20))).padEnd(20, "·");
+      const tone = pct >= 1 ? c.fail : pct >= 0.8 ? c.warn : c.mine;
+      console.log(`${m.label.padEnd(26)} ${tone(bar)} ${meterText(m).slice(m.label.length + 1)}`);
+    }
+  });
+
+program
+  .command("ship")
+  .description("Check everything before real users see this version: secrets, env, install, tests, build, design, free tiers")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .option("--quick", "skip running tests and build")
+  .action(async (o: { dir: string; quick?: boolean }) => {
+    const root = await projectRoot(o.dir);
+    const report = await shipCheck(await infraFor(root), {
+      quick: o.quick,
+      onEvent: (e) => {
+        if (e.type === "item") printShip(e.item);
+        else if (e.type === "check-start") process.stdout.write(c.dim(`  running ${e.command} …\r`));
+      },
+    });
+    console.log(`\n${report.ready ? c.mine("Ready to ship.") : c.fail("Not ready:")} ${report.ready ? "" : `${report.items.filter((i) => i.status === "fail").length} to fix first.`}`);
+    process.exitCode = report.ready ? 0 : 1;
+  });
+
+program
+  .command("deploy")
+  .description("Ship check, then one card to put this commit live on Vercel")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (o: { dir: string }) => {
+    const root = await projectRoot(o.dir);
+    const infra = await infraFor(root);
+    const r = await deploy(infra, {
+      approver: new TerminalApprover(),
+      onEvent: (e) => {
+        if (e.type === "pushing") console.log(c.dim(`pushing ${e.branch} …`));
+        if (e.type === "state") console.log(c.dim(`vercel: ${e.status.state.toLowerCase()}`));
+      },
+    });
+    console.log(r.ok ? `${c.mine("✓ live")} ${r.url}` : c.fail(r.message));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+
+program
+  .command("design")
+  .description("Design lint: the generic-AI look and accessibility mistakes, with why each matters")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .option("--json", "print findings as JSON")
+  .action(async (o: { dir: string; json?: boolean }) => {
+    const found = designLint(await projectRoot(o.dir));
+    if (o.json) return void console.log(JSON.stringify(found, null, 2));
+    if (!found.length) console.log(c.mine("No design problems found."));
+    for (const f of found) {
+      console.log(`${f.severity === "error" ? c.fail("error") : c.warn("warn ")} ${c.dim(`${f.file}:${f.line}`)}  ${f.message}`);
+      console.log(`      ${c.dim("→ " + f.fix)}`);
+    }
+    process.exitCode = found.some((f) => f.severity === "error") ? 1 : 0;
+  });
+
+const theme = program.command("theme").description("Starter themes with a point of view; every text colour passes WCAG AA");
+theme
+  .command("list")
+  .action(() => {
+    for (const t of THEMES) console.log(`${c.bold(t.id.padEnd(9))} ${t.idea}  ${c.dim(`${t.fonts.head} / ${t.fonts.body} / ${t.fonts.mono}`)}`);
+  });
+theme
+  .command("apply")
+  .argument("<id>")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (id: string, o: { dir: string }) => {
+    const r = await applyTheme(await projectRoot(o.dir), id, new TerminalApprover());
+    console.log(r.ok ? `${c.mine("✓")} ${r.message}` : c.fail(r.message));
+    process.exitCode = r.ok ? 0 : 1;
   });
 
 program

@@ -210,7 +210,7 @@ function CardView({ card, mode, onAnswer, onQuestion }: { card: StepCard; mode: 
         {editing ? (
           <textarea className="field mono" rows={14} value={draft ?? ""} onChange={(e) => setDraft(e.target.value)} aria-label="Your version of this change" style={{ fontSize: 12 }} />
         ) : (
-          card.preview && <Diff text={card.preview} />
+          card.preview && <Diff text={card.preview} wrap={card.tool === "Provision" || card.tool === "Deploy"} />
         )}
         {asking && (
           <div className="question">
@@ -278,9 +278,9 @@ function proposedText(card: StepCard): string | null {
   return typeof card.proposed === "string" ? card.proposed : null;
 }
 
-export function Diff({ text }: { text: string }) {
+export function Diff({ text, wrap }: { text: string; wrap?: boolean }) {
   return (
-    <pre className="diff" aria-label="Proposed change">
+    <pre className={`diff${wrap ? " wrap" : ""}`} aria-label="Proposed change">
       {text.split("\n").map((l, i) => {
         const cls = l.startsWith("+++") || l.startsWith("---") || l.startsWith("$") ? "meta" : l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "";
         return (

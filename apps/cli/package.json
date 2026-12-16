@@ -9,6 +9,7 @@
   "dependencies": {
     "@workbench/cleanup": "*",
     "@workbench/core": "*",
+    "@workbench/infra": "*",
     "@workbench/map": "*",
     "commander": "^15.1.0",
     "tsx": "^4.23.16"

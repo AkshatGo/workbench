@@ -148,4 +148,51 @@ describe("desktop backend service", () => {
     expect(after.findings.some((f) => ids.includes(f.id))).toBe(false);
     expect(after.findings.some((f) => f.id === env.id)).toBe(false);
   });
+
+  it("provisions through cards in the step stack, wires env without showing values, and runs a Ship check", async () => {
+    const calls: string[] = [];
+    const fetch = async (url: string, init: { method?: string; body?: string } = {}) => {
+      calls.push(`${init.method ?? "GET"} ${url}`);
+      const body = (b: unknown, status = 200) => ({ ok: true, status, json: async () => b, text: async () => JSON.stringify(b) });
+      if (url.endsWith("/users/me")) return body({ id: "u", email: "dev@example.com" });
+      if (url.endsWith("/v2/projects")) return body({ project: { id: "p1", name: "app", region_id: "aws-ap-southeast-1" }, connection_uris: [{ connection_uri: "postgresql://u:topsecretvalue@h/db" }] }, 201);
+      if (url.includes("/projects/p1")) return body({ project: { compute_time_seconds: 3600 } });
+      return { ok: false, status: 404, json: async () => ({}), text: async () => "{}" };
+    };
+    const root = repo({ "README.md": "x\n", "db.ts": "export const url = process.env.DATABASE_URL;\n" });
+    const dataDir = mkdtempSync(path.join(tmpdir(), "wb-data-"));
+    const events: UiEvent[] = [];
+    const keys = await openKeyStore({ dir: dataDir, forceFile: true });
+    const svc = new WorkbenchService({ dataDir, keys, emit: (e) => events.push(e), fetch });
+    await svc.openProject(root);
+    const status = await svc.connectAccount("neon", "neon-token");
+    expect(status.providers.find((p) => p.info.id === "neon")).toMatchObject({ connected: true, account: "dev@example.com" });
+    expect(status.plans.map((p) => p.id)).toEqual(["github:create-repo", "neon:create-database"]);
+
+    const running = svc.provision(["neon:create-database"]);
+    const waitFor = async (pred: (e: UiEvent) => boolean) => {
+      for (let i = 0; i < 500; i++) {
+        const hit = events.find(pred);
+        if (hit) return hit;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("timed out");
+    };
+    const card = (await waitFor((e) => e.type === "card")) as Extract<UiEvent, { type: "card" }>;
+    expect(card.card).toMatchObject({ tool: "Provision", risk: "high" });
+    await expect(svc.startSession({ task: "x", agent: "fake", mode: "pair", budgetUsd: 1 })).rejects.toThrow(/infra step/);
+    expect(await svc.answerCard(card.card.id, { kind: "accept" })).toBe(true);
+    const after = await running;
+    expect(events.some((e) => e.type === "decided" && e.card.id === card.card.id && e.card.status === "accepted")).toBe(true);
+    expect(after.env).toEqual([{ key: "DATABASE_URL", local: true, host: null }]);
+    expect(after.resources.map((r) => r.provider)).toEqual(["neon"]);
+    expect(JSON.stringify(events)).not.toContain("topsecretvalue");
+    expect(readFileSync(path.join(root, ".env"), "utf8")).toContain("topsecretvalue");
+    expect((await svc.meters())[0]).toMatchObject({ label: "Neon compute", used: 1 });
+
+    const report = await svc.shipCheck(true);
+    expect(report.items.find((i) => i.id === "secrets")!.status).toBe("pass");
+    expect(events.filter((e) => e.type === "ship")).toHaveLength(report.items.length);
+    await expect(svc.connectAccount("auth" as never, "x")).rejects.toThrow(/Unknown account/);
+  });
 });

@@ -93,4 +93,26 @@ describe("workspace (with the preview backend)", () => {
     await screen.findByText(/Cleaned 3 items/, {}, { timeout: 6000 });
     expect(screen.getByText("Merged")).toBeTruthy();
   });
+
+  it("provisions from the Ship screen through cards, then runs a Ship check", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByRole("button", { name: /^Ship/ }));
+    fireEvent.click(await screen.findByText("Review 2 steps"));
+    // Each cloud step is a high-risk card in the step stack.
+    await screen.findByText("Create a Neon Postgres database for next-rag", { selector: ".card h3, .card .title, h3" }).catch(() => undefined);
+    await waitFor(() => expect(screen.getByText("high risk")).toBeTruthy());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    await waitFor(() => expect(screen.getAllByText("Create Vercel project next-rag").length).toBeGreaterThan(1));
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    await screen.findByText("Set env vars on Vercel", {}, { timeout: 4000 });
+    fireEvent.click(screen.getByText("Run Ship check"));
+    await screen.findByText("Tests and build pass", {}, { timeout: 6000 });
+    expect(screen.getByText("No secrets in git")).toBeTruthy();
+  });
 });

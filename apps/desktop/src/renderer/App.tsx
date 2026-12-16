@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import type { AgentStatus, BuildMap, Mode, ProjectInfo, ScanResult, Settings, StepCard, TimelineItem } from "../shared/api.ts";
+import type { AgentStatus, BuildMap, DesignFinding, InfraStatus, Meter, Mode, ProjectInfo, ScanResult, Settings, ShipItem, StepCard, TimelineItem } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import { wb } from "./api.ts";
 import { Drawer, Rail, TopBar } from "./components/Chrome.tsx";
@@ -8,6 +8,7 @@ import { CodePeek } from "./components/CodePeek.tsx";
 import { Home } from "./components/Home.tsx";
 import { MapCanvas } from "./components/MapCanvas.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
+import { Ship, type DeployState } from "./components/Ship.tsx";
 import { StepPanel } from "./components/StepPanel.tsx";
 import { touchedBoxes } from "./layout.ts";
 import { cleanReducer, initialClean, initialSession, sessionReducer, themeFor } from "./state.ts";
@@ -30,7 +31,15 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
-  const [main, setMain] = useState<"map" | "clean">(() => (typeof location !== "undefined" && location.hash.includes("clean") ? "clean" : "map"));
+  const [main, setMain] = useState<"map" | "clean" | "ship">(() => (typeof location === "undefined" ? "map" : location.hash.includes("clean") ? "clean" : location.hash.includes("ship") ? "ship" : "map"));
+  const [infra, setInfra] = useState<InfraStatus | null>(null);
+  const [meters, setMeters] = useState<Meter[]>([]);
+  const [shipItems, setShipItems] = useState<ShipItem[]>([]);
+  const [shipRunning, setShipRunning] = useState(false);
+  const [shipChecks, setShipChecks] = useState<{ name: string; command: string; ok?: boolean }[]>([]);
+  const [deployState, setDeployState] = useState<DeployState | null>(null);
+  const [design, setDesign] = useState<DesignFinding[]>([]);
+  const [infraBusy, setInfraBusy] = useState(false);
   const [scan, setScan] = useState<ScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const [cleanRun, cleanDispatch] = useReducer(cleanReducer, initialClean);
@@ -79,6 +88,32 @@ export function App() {
     [fail],
   );
 
+  const loadInfra = useCallback(async () => {
+    try {
+      setInfra(await wb.infraStatus());
+      setMeters(await wb.meters());
+      setDesign(await wb.designLint());
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail]);
+  useEffect(() => {
+    if (project && main === "ship") void loadInfra();
+  }, [project?.root, main, loadInfra]);
+
+  /** Infra, ship and deploy calls run one at a time; their cards land in the step stack. */
+  const infraCall = async (fn: () => Promise<unknown>) => {
+    setInfraBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setInfraBusy(false);
+      void loadInfra();
+    }
+  };
+
   const loadProject = useCallback(async () => {
     setMap(await wb.map());
     setOwners(await wb.owners());
@@ -94,6 +129,18 @@ export function App() {
   useEffect(
     () =>
       wb.onEvent((e) => {
+        if (e.type === "ship") {
+          setShipItems((xs) => [...xs.filter((x) => x.id !== e.item.id), e.item]);
+          return;
+        }
+        if (e.type === "ship-check") {
+          setShipChecks((xs) => [...xs.filter((x) => x.name !== e.name), { name: e.name, command: e.command, ok: e.ok }]);
+          return;
+        }
+        if (e.type === "deploy") {
+          setDeployState({ state: e.state, url: e.url, message: e.message });
+          return;
+        }
         if (e.type === "clean") {
           cleanDispatch(e);
           if (e.phase === "done") loadProject().catch(fail);
@@ -147,6 +194,7 @@ export function App() {
         onMain={setMain}
         pending={session.pending.length}
         junk={scan?.junkCount ?? null}
+        shipFails={shipItems.length ? shipItems.filter((i) => i.status === "fail").length : null}
         onSettings={() => setShowSettings(true)}
         onHome={() => !session.running && !cleanRun.running && setProject(null)}
       />
@@ -164,7 +212,56 @@ export function App() {
         theme={theme}
         onTheme={() => saveSettings({ theme: theme === "paper" ? "ink" : "paper" })}
       />
-      {main === "clean" ? (
+      {main === "ship" ? (
+        <div className="mapcell">
+          <Ship
+            status={infra}
+            meters={meters}
+            ship={shipItems}
+            shipRunning={shipRunning}
+            running={shipChecks.filter((c) => c.ok === undefined || shipRunning)}
+            deploy={deployState}
+            design={design}
+            busy={infraBusy || session.running || cleanRun.running}
+            onConnect={async (id, token) => {
+              try {
+                setInfra(await wb.connectAccount(id, token));
+                setMeters(await wb.meters());
+              } catch (e) {
+                fail(e);
+              }
+            }}
+            onDisconnect={async (id) => setInfra(await wb.disconnectAccount(id).catch((e) => (fail(e), infra)))}
+            onProvision={() => infraCall(async () => setInfra(await wb.provision()))}
+            onShip={() =>
+              infraCall(async () => {
+                setShipItems([]);
+                setShipChecks([]);
+                setShipRunning(true);
+                try {
+                  setShipItems((await wb.shipCheck(false)).items);
+                } finally {
+                  setShipRunning(false);
+                  setShipChecks([]);
+                }
+              })
+            }
+            onDeploy={() =>
+              infraCall(async () => {
+                setDeployState(null);
+                const r = await wb.deploy();
+                setDeployState((d) => (r.ok ? { state: "READY", url: r.url } : { ...(d ?? { state: "STOPPED" }), state: "STOPPED", message: r.message }));
+              })
+            }
+            onTheme={(id) =>
+              infraCall(async () => {
+                const r = await wb.applyTheme(id);
+                if (!r.ok) fail(r.message);
+              })
+            }
+          />
+        </div>
+      ) : main === "clean" ? (
         <div className="mapcell">
           <Cleanup
             scan={scan}
