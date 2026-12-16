@@ -1,4 +1,4 @@
-# Architecture (stage 0)
+# Architecture
 
 ## One gate for every agent
 
@@ -26,9 +26,19 @@
 2. follows local imports (tsconfig `paths`, relative and absolute Python modules) up to 5 levels from each page or route, and links the tables, LLM providers, services and database it reaches, and the API routes a page fetches;
 3. labels anything it cannot map as `partial` and falls back to a folder-level map rather than guessing.
 
+## Cleanup
+
+`packages/cleanup` turns several tools into one list a developer can act on:
+
+1. **Analyzers.** knip (JS/TS unused files, exports, packages, unlisted imports), jscpd (copy-paste, any language), deptry (Python packages declared but unused, or imported but undeclared) and vulture (unused Python functions and classes). Python tools run via `uvx` at pinned versions so the developer's environment is untouched. Workbench adds its own checks on top of the Build Map's facts: AI leftovers (files added by commits with the `Workbench-Step` trailer that nothing reaches now, and abandoned names like `route_old.ts`), unreferenced Python modules, debug prints, commented-out code blocks, unfinished stubs and unused keys in `.env.example`.
+2. **One finding per problem.** A file that will be deleted is one finding: line-level findings inside it are dropped, and a duplicate it takes part in is folded into its evidence. Ids hash what the finding is (kind, file, the code it quotes), not its line, so they survive edits elsewhere and a rejected finding stays rejected (`.git/workbench/cleanup-ignore.json`).
+3. **Fixes are checked, not guessed.** Each fix carries the text it expects to remove; if the code moved, the fix is skipped. Line edits are applied bottom-up per file. Package removal edits `package.json` in place (formatting kept), `pyproject.toml` (PEP 621 and Poetry) and `requirements.txt`.
+4. **Quarantine.** Fixes are applied in a separate worktree on a `workbench/cleanup-*` branch and committed as one checkpoint. The project's own checks run there (`typecheck`, `test`, `build` scripts with the detected package manager; `compileall` plus pytest or unittest for Python, using the project's `.venv` if there is one). A failing check is re-run on the original code: if it failed there too, it does not block. Only then is the branch fast-forwarded into the developer's branch; otherwise the tree is untouched and the attempt stays on its branch for inspection.
+
 ## Known gaps, tracked for later stages
 
 * The Claude SDK adapter has been tested against a scripted stand-in for the SDK, not yet against the live API (needs a key). Same for the Claude Code, Codex and Gemini presets.
 * Commands run by the built-in agent are gated but not yet sandboxed at the OS level; the SDK sandbox setting is next.
 * Map edges are file-level: two routes in one file share connections.
+* Cleanup removes a package from the manifest but does not rewrite the lockfile; run your install afterwards. Deleting an unused Python function can leave an import it used unused; the next scan reports it.
 * An MCP server exposing Workbench (map, gate, step cards) to any MCP-capable agent is planned so agents can ask Workbench directly.

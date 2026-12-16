@@ -24,6 +24,7 @@ import {
   type KeyStore,
 } from "@workbench/core";
 import { buildMap, type BuildMap } from "@workbench/map";
+import { IgnoreStore, quarantine, scan, type QuarantineResult, type ScanResult } from "@workbench/cleanup";
 import { DEFAULT_SETTINGS, type AgentStatus, type FileView, type ProjectInfo, type Settings, type StartSession, type TimelineItem, type UiEvent } from "../shared/api.ts";
 
 const MAX_VIEW_BYTES = 512 * 1024;
@@ -44,6 +45,8 @@ export class WorkbenchService {
   private approver: PendingApprover | null = null;
   private abort: AbortController | null = null;
   private mapCache: BuildMap | null = null;
+  private scanCache: { head: string; result: ScanResult } | null = null;
+  private cleaning = false;
 
   constructor(private deps: ServiceDeps) {}
 
@@ -74,6 +77,7 @@ export class WorkbenchService {
     if (this.session) throw new Error("Stop the current session before opening another project.");
     this.root = await repoRoot(dir);
     this.mapCache = null;
+    this.scanCache = null;
     const s = await this.settings();
     await this.saveSettings({ recent: [this.root, ...s.recent.filter((r) => r !== this.root)].slice(0, 8) });
     return this.project() as Promise<ProjectInfo>;
@@ -130,6 +134,7 @@ export class WorkbenchService {
   async startSession(s: StartSession): Promise<{ sessionId: string }> {
     const root = this.requireRoot();
     if (this.session) throw new Error("A session is already running.");
+    if (this.cleaning) throw new Error("Wait for the cleanup checks to finish.");
     if (typeof s?.task !== "string" || !s.task.trim()) throw new Error("Describe the task first.");
     const agent = (await this.agentList()).find((a) => a.id === s.agent);
     if (!agent) throw new Error(`Unknown agent ${s.agent}.`);
@@ -192,7 +197,60 @@ export class WorkbenchService {
     if (!cp) throw new Error("That is not a Workbench step.");
     await rollback(root, cp.sha);
     this.mapCache = null;
+    this.scanCache = null;
     return this.timeline();
+  }
+
+  // ---------- cleanup ----------
+  async cleanScan(fresh = false): Promise<ScanResult> {
+    const root = this.requireRoot();
+    const head = (await git(root, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+    if (!fresh && this.scanCache && this.scanCache.head === head) return this.scanCache.result;
+    const result = await scan(root);
+    // Paths and titles only; evidence quotes code, so redact it like anything else shown.
+    for (const f of result.findings) f.evidence = redact(f.evidence);
+    this.scanCache = { head, result };
+    return result;
+  }
+
+  async cleanApply(ids: string[]): Promise<QuarantineResult> {
+    const root = this.requireRoot();
+    if (this.session) throw new Error("Stop the session before cleaning up.");
+    if (this.cleaning) throw new Error("A cleanup is already running.");
+    if (!Array.isArray(ids) || ids.length === 0) throw new Error("Choose at least one finding to clean.");
+    const current = await this.cleanScan();
+    const want = new Set(ids.filter((x) => typeof x === "string"));
+    const chosen = current.findings.filter((f) => want.has(f.id) && f.fix);
+    if (chosen.length === 0) throw new Error("Those findings are out of date. Scan again.");
+    this.cleaning = true;
+    try {
+      const result = await quarantine(root, chosen, {
+        onEvent: (e) => {
+          if (e.type === "applied") this.deps.emit({ type: "clean", phase: "applied", applied: e.report.applied.length, skipped: e.report.skipped.map((x) => ({ title: x.finding.title, reason: x.reason })) });
+          else if (e.type === "check-start") this.deps.emit({ type: "clean", phase: "check-start", name: e.name, command: e.command });
+          else if (e.type === "check-done") this.deps.emit({ type: "clean", phase: "check-done", result: e.result });
+          else this.deps.emit({ type: "clean", phase: "baseline", name: e.name });
+        },
+      });
+      this.deps.emit({ type: "clean", phase: "done", result });
+      this.mapCache = null;
+      this.scanCache = null;
+      return result;
+    } finally {
+      this.cleaning = false;
+    }
+  }
+
+  async cleanIgnore(id: string): Promise<ScanResult> {
+    const root = this.requireRoot();
+    const current = await this.cleanScan();
+    const f = current.findings.find((x) => x.id === id);
+    if (!f) throw new Error("That finding is out of date. Scan again.");
+    new IgnoreStore(root).add(f.id, f.title);
+    const findings = current.findings.filter((x) => x.id !== id);
+    const result = { ...current, findings, junkCount: findings.filter((x) => x.confidence !== "low").length };
+    if (this.scanCache) this.scanCache.result = result;
+    return result;
   }
 
   // ---------- ownership ----------
@@ -206,6 +264,7 @@ export class WorkbenchService {
     if (!r || r.rel === ".") throw new Error("That path is outside the project.");
     const o = new OwnerStore(root);
     o.set(rel.endsWith("/") ? r.rel + "/" : r.rel, mine === true);
+    this.scanCache = null;
     return o.list();
   }
 

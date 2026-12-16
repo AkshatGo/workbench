@@ -54,6 +54,13 @@ export const IconFolder = (p: P) => (
     <path d="M2.5 5.5h5l1.5 2h8.5v8h-15z" />
   </S>
 );
+export const IconClean = (p: P) => (
+  <S {...p}>
+    <path d="M15.5 2.5l-5 7" />
+    <path d="M7.5 8.5l5 3.5-2 5.5h-7z" />
+    <path d="M6 17.5l1.5-3M9 17.5l1-2.5" />
+  </S>
+);
 /** The Workbench mark: a set square over a rule. */
 export const Mark = ({ size = 28 }: P) => (
   <svg width={size} height={size} viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth={1.5} aria-label="Workbench">

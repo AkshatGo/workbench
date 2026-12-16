@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import type { AgentStatus, BuildMap, Mode, ProjectInfo, Settings, StepCard, TimelineItem } from "../shared/api.ts";
+import type { AgentStatus, BuildMap, Mode, ProjectInfo, ScanResult, Settings, StepCard, TimelineItem } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import { wb } from "./api.ts";
 import { Drawer, Rail, TopBar } from "./components/Chrome.tsx";
+import { Cleanup } from "./components/Cleanup.tsx";
 import { CodePeek } from "./components/CodePeek.tsx";
 import { Home } from "./components/Home.tsx";
 import { MapCanvas } from "./components/MapCanvas.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
 import { StepPanel } from "./components/StepPanel.tsx";
 import { touchedBoxes } from "./layout.ts";
-import { initialSession, sessionReducer, themeFor } from "./state.ts";
+import { cleanReducer, initialClean, initialSession, sessionReducer, themeFor } from "./state.ts";
 
 /** Strip Electron's IPC wrapper so errors read as plain sentences. */
 const plain = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -29,6 +30,10 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
+  const [main, setMain] = useState<"map" | "clean">(() => (typeof location !== "undefined" && location.hash.includes("clean") ? "clean" : "map"));
+  const [scan, setScan] = useState<ScanResult | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [cleanRun, cleanDispatch] = useReducer(cleanReducer, initialClean);
 
   const theme = themeFor(settings.theme, prefersDark);
   useEffect(() => {
@@ -60,12 +65,27 @@ export function App() {
     })().catch(fail);
   }, [fail]);
 
+  const rescan = useCallback(
+    async (fresh = false) => {
+      setScanning(true);
+      try {
+        setScan(await wb.cleanScan(fresh));
+      } catch (e) {
+        fail(e);
+      } finally {
+        setScanning(false);
+      }
+    },
+    [fail],
+  );
+
   const loadProject = useCallback(async () => {
     setMap(await wb.map());
     setOwners(await wb.owners());
     setTimeline(await wb.timeline());
     setProject(await wb.project());
-  }, []);
+    void rescan(); // in the background: the junk count on the rail
+  }, [rescan]);
   useEffect(() => {
     if (project) loadProject().catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,6 +94,11 @@ export function App() {
   useEffect(
     () =>
       wb.onEvent((e) => {
+        if (e.type === "clean") {
+          cleanDispatch(e);
+          if (e.phase === "done") loadProject().catch(fail);
+          return;
+        }
         dispatch(e);
         if (e.type === "done" || e.type === "error") {
           loadProject().catch(fail);
@@ -91,6 +116,8 @@ export function App() {
       const p = root ? await wb.openProject(root) : await wb.pickProject();
       if (p) {
         dispatch({ type: "reset" });
+        cleanDispatch({ type: "clean-reset" });
+        setScan(null);
         setProject(p);
         setSettings(await wb.settings());
       }
@@ -113,7 +140,16 @@ export function App() {
 
   return (
     <div className="app">
-      <Rail view={view} onView={setView} pending={session.pending.length} onSettings={() => setShowSettings(true)} onHome={() => !session.running && setProject(null)} />
+      <Rail
+        view={view}
+        onView={setView}
+        main={main}
+        onMain={setMain}
+        pending={session.pending.length}
+        junk={scan?.junkCount ?? null}
+        onSettings={() => setShowSettings(true)}
+        onHome={() => !session.running && !cleanRun.running && setProject(null)}
+      />
       <TopBar
         project={project}
         map={map}
@@ -128,7 +164,37 @@ export function App() {
         theme={theme}
         onTheme={() => saveSettings({ theme: theme === "paper" ? "ink" : "paper" })}
       />
-      {map ? (
+      {main === "clean" ? (
+        <div className="mapcell">
+          <Cleanup
+            scan={scan}
+            scanning={scanning}
+            run={cleanRun}
+            busy={cleanRun.running || session.running}
+            onRescan={() => rescan(true)}
+            onApply={async (ids) => {
+              cleanDispatch({ type: "clean-start" });
+              try {
+                await wb.cleanApply(ids);
+              } catch (e) {
+                cleanDispatch({ type: "clean-reset" });
+                fail(e);
+              }
+            }}
+            onIgnore={async (f) => {
+              try {
+                setScan(await wb.cleanIgnore(f.id));
+              } catch (e) {
+                fail(e);
+              }
+            }}
+            onDone={() => {
+              cleanDispatch({ type: "clean-reset" });
+              void rescan();
+            }}
+          />
+        </div>
+      ) : map ? (
         <div className="mapcell">
           <MapCanvas map={map} touched={touched} owners={owners} selected={selected} onSelect={setSelected} />
           {selected && <CodePeek map={map} boxId={selected} owners={owners} onOwners={setOwners} onClose={() => setSelected(null)} />}

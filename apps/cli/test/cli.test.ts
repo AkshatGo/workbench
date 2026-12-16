@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -62,5 +62,24 @@ describe("wb CLI", () => {
     const r = wb(["log", "-C", mkdtempSync(path.join(tmpdir(), "wb-nogit-"))]);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("not a git repository");
+  });
+
+  it("cleans junk: lists findings, ignores one, then fixes the safe ones behind the project's tests", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "wb-clean-"));
+    cpSync(path.join(FIX, "messy-js"), dir, { recursive: true });
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    const list = JSON.parse(wb(["clean", "-C", dir, "--json"]).stdout) as { findings: { id: string; kind: string; file?: string }[]; junkCount: number };
+    expect(list.junkCount).toBeGreaterThan(5);
+    const old = list.findings.find((f) => f.file === "src/lib/math_old.js")!;
+    expect(wb(["clean", "-C", dir, "--ignore", old.id.slice(0, 7)]).stdout).toContain("ignored");
+    const r = wb(["clean", "-C", dir, "--fix-safe"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("merged");
+    expect(existsSync(path.join(dir, "src/lib/math_old.js"))).toBe(true); // ignored, so kept
+    expect(existsSync(path.join(dir, "src/lib/summary.js"))).toBe(false);
+    expect(g("log", "-1", "--format=%s")).toMatch(/^Cleanup: \d+ fixes/);
   });
 });

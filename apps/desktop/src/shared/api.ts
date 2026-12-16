@@ -5,8 +5,10 @@
  */
 import type { BuildMap } from "@workbench/map";
 import type { CardAnswer, Mode, StepCard } from "@workbench/core";
+import type { CheckResult, Finding, FixReport, QuarantineResult, ScanResult } from "@workbench/cleanup";
 
-export type { BuildMap, CardAnswer, Mode, StepCard };
+export type { BuildMap, CardAnswer, CheckResult, Finding, Mode, QuarantineResult, ScanResult, StepCard };
+export { KIND_LABEL } from "@workbench/cleanup/labels";
 export type { MapBox } from "@workbench/map";
 
 export interface ProjectInfo {
@@ -58,7 +60,15 @@ export type UiEvent =
   | { type: "cost"; usd: number }
   | { type: "checkpoint"; sha: string; files: string[] }
   | { type: "done"; ok: boolean; summary: string; costUsd?: number }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** Cleanup progress while fixes are checked on their own branch. */
+  | { type: "clean"; phase: "applied"; applied: number; skipped: { title: string; reason: string }[] }
+  | { type: "clean"; phase: "check-start"; name: string; command: string }
+  | { type: "clean"; phase: "check-done"; result: CheckResult }
+  | { type: "clean"; phase: "baseline"; name: string }
+  | { type: "clean"; phase: "done"; result: QuarantineResult };
+
+export type { FixReport };
 
 export interface FileView {
   path: string;
@@ -84,6 +94,12 @@ export interface WorkbenchApi {
   keyStatus(): Promise<{ set: boolean; hint?: string; backend: string }>;
   setKey(value: string): Promise<{ set: boolean; hint?: string; backend: string }>;
   clearKey(): Promise<{ set: boolean; backend: string }>;
+  /** Scan the project for junk. Cached until the project changes; pass fresh to rescan. */
+  cleanScan(fresh?: boolean): Promise<ScanResult>;
+  /** Apply these findings on a branch, run the project's checks, merge only if they pass. */
+  cleanApply(ids: string[]): Promise<QuarantineResult>;
+  /** Mark a finding as not junk; it is not raised again. */
+  cleanIgnore(id: string): Promise<ScanResult>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -107,6 +123,9 @@ export const CHANNELS = [
   "keyStatus",
   "setKey",
   "clearKey",
+  "cleanScan",
+  "cleanApply",
+  "cleanIgnore",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;

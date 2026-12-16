@@ -88,6 +88,9 @@ app.whenReady().then(async () => {
     keyStatus: () => service.keyStatus(),
     setKey: (v) => service.setKey(v),
     clearKey: () => service.clearKey(),
+    cleanScan: (fresh) => service.cleanScan(fresh === true),
+    cleanApply: (ids) => service.cleanApply(ids),
+    cleanIgnore: (id) => service.cleanIgnore(id),
     settings: () => service.settings(),
     saveSettings: (p) => service.saveSettings(p),
   };

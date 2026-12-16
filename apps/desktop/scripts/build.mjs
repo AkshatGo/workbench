@@ -16,7 +16,7 @@ await esbuild({
   outfile: "dist/main.mjs",
   format: "esm",
   // Native-ish packages stay as runtime dependencies (wasm files, the agent SDK's bundled CLI).
-  external: ["electron", "web-tree-sitter", "tree-sitter-*", "@anthropic-ai/claude-agent-sdk"],
+  external: ["electron", "web-tree-sitter", "tree-sitter-*", "@anthropic-ai/claude-agent-sdk", "knip", "jscpd"],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
 await esbuild({ ...common, entryPoints: ["src/preload/preload.ts"], outfile: "dist/preload.cjs", format: "cjs", external: ["electron"] });

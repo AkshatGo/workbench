@@ -1,14 +1,34 @@
 import type { AgentStatus, BuildMap, Mode, ProjectInfo } from "../../shared/api.ts";
-import { IconMap, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
+import { IconClean, IconMap, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
 
-export function Rail({ view, onView, pending, onSettings, onHome }: { view: string; onView: (v: "steps" | "timeline") => void; pending: number; onSettings: () => void; onHome: () => void }) {
+interface RailProps {
+  view: string;
+  onView: (v: "steps" | "timeline") => void;
+  main: "map" | "clean";
+  onMain: (m: "map" | "clean") => void;
+  pending: number;
+  /** Findings worth cleaning; null while the first scan runs. */
+  junk: number | null;
+  onSettings: () => void;
+  onHome: () => void;
+}
+
+export function Rail({ view, onView, main, onMain, pending, junk, onSettings, onHome }: RailProps) {
   return (
     <nav className="rail" aria-label="Workbench">
       <button className="mark" onClick={onHome} title="Home" aria-label="Home" style={{ border: 0 }}>
         <Mark size={24} />
       </button>
-      <button aria-current="page" title="Build map" aria-label="Build map">
+      <button aria-current={main === "map" ? "page" : undefined} onClick={() => onMain("map")} title="Build map" aria-label="Build map">
         <IconMap />
+      </button>
+      <button aria-current={main === "clean" ? "page" : undefined} onClick={() => onMain("clean")} title={junk ? `Cleanup: ${junk} to clean` : "Cleanup"} aria-label={junk ? `Cleanup, ${junk} to clean` : "Cleanup"}>
+        <IconClean />
+        {!!junk && (
+          <span className="count" style={{ color: "var(--warn)" }}>
+            {junk}
+          </span>
+        )}
       </button>
       <button aria-current={view === "steps" ? "page" : undefined} onClick={() => onView("steps")} title="Steps" aria-label="Steps">
         <IconSteps />

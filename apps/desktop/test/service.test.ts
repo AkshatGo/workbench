@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -121,5 +121,31 @@ describe("desktop backend service", () => {
     expect(await svc.setOwner("README.md", true)).toEqual(["README.md"]);
     expect((await svc.project())!.clean).toBe(true);
     await expect(svc.setOwner("../x", true)).rejects.toThrow();
+  });
+
+  it("scans for junk, keeps what the developer rejects, and merges a cleanup only after the checks pass", async () => {
+    const { svc, events, dataDir } = await setup({ "README.md": "x\n" });
+    void dataDir;
+    const root = mkdtempSync(path.join(tmpdir(), "wb-desk-clean-"));
+    cpSync(path.resolve(import.meta.dirname, "../../../fixtures/messy-js"), root, { recursive: true });
+    const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: root, encoding: "utf8" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    await svc.openProject(root);
+    const scan = await svc.cleanScan();
+    expect(scan.junkCount).toBeGreaterThan(4);
+    expect(await svc.cleanScan()).toBe(scan); // cached until HEAD moves
+    const env = scan.findings.find((f) => f.kind === "unused-env")!;
+    expect((await svc.cleanIgnore(env.id)).findings.some((f) => f.id === env.id)).toBe(false);
+    const ids = scan.findings.filter((f) => f.fix && f.confidence === "high").map((f) => f.id);
+    await expect(svc.cleanApply([])).rejects.toThrow(/Choose at least one/);
+    const result = await svc.cleanApply(ids);
+    expect(result.status).toBe("merged");
+    expect(events.some((e) => e.type === "clean" && e.phase === "check-done")).toBe(true);
+    expect((await svc.timeline())[0]!.title).toMatch(/^Cleanup:/);
+    const after = await svc.cleanScan();
+    expect(after.findings.some((f) => ids.includes(f.id))).toBe(false);
+    expect(after.findings.some((f) => f.id === env.id)).toBe(false);
   });
 });

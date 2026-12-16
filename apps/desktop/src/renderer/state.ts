@@ -1,4 +1,4 @@
-import type { StepCard, UiEvent } from "../shared/api.ts";
+import type { CheckResult, QuarantineResult, StepCard, UiEvent } from "../shared/api.ts";
 
 /** Everything the workspace shows about the running (or last) session. */
 export interface SessionState {
@@ -64,6 +64,38 @@ export function sessionReducer(s: SessionState, e: UiEvent | { type: "reset" }):
       };
     case "error":
       return { ...s, running: false, pending: [], result: { ok: false, summary: e.message }, log: trim([...s.log, { kind: "err", text: e.message }]) };
+    case "clean":
+      return s;
+  }
+}
+
+/** A cleanup being checked on its branch: what was applied and how each check went. */
+export interface CleanRun {
+  running: boolean;
+  applied: number | null;
+  skipped: { title: string; reason: string }[];
+  checks: { name: string; command: string; state: "running" | "passed" | "failed" | "failed-before"; ms?: number; tail?: string }[];
+  result: QuarantineResult | null;
+}
+
+export const initialClean: CleanRun = { running: false, applied: null, skipped: [], checks: [], result: null };
+
+export function cleanReducer(s: CleanRun, e: UiEvent | { type: "clean-start" } | { type: "clean-reset" }): CleanRun {
+  if (e.type === "clean-start") return { ...initialClean, running: true };
+  if (e.type === "clean-reset") return initialClean;
+  if (e.type !== "clean") return s;
+  const state = (r: CheckResult) => (r.ok ? "passed" : r.failedBefore ? "failed-before" : "failed") as CleanRun["checks"][number]["state"];
+  switch (e.phase) {
+    case "applied":
+      return { ...s, running: true, applied: e.applied, skipped: e.skipped };
+    case "check-start":
+      return { ...s, checks: [...s.checks, { name: e.name, command: e.command, state: "running" }] };
+    case "check-done":
+      return { ...s, checks: s.checks.map((c) => (c.name === e.result.name && c.state === "running" ? { ...c, state: state(e.result), ms: e.result.ms, tail: e.result.tail } : c)) };
+    case "baseline":
+      return s;
+    case "done":
+      return { ...s, running: false, result: e.result, checks: s.checks.map((c) => ({ ...c, state: state(e.result.checks.find((r) => r.name === c.name) ?? { name: c.name, command: c.command, ok: c.state === "passed", ms: 0, tail: "" }) })) };
   }
 }
 

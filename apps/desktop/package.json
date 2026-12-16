@@ -15,6 +15,7 @@
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/space-grotesk": "^5.3.1",
+    "@workbench/cleanup": "*",
     "@workbench/core": "*",
     "@workbench/map": "*",
     "react": "^19.3.1",

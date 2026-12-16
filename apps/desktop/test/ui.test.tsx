@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../src/renderer/App.tsx";
 import { layoutMap, touchedBoxes } from "../src/renderer/layout.ts";
 import mock from "../src/renderer/mock-data.json";
-import { initialSession, sessionReducer, themeFor } from "../src/renderer/state.ts";
+import { cleanReducer, initialClean, initialSession, sessionReducer, themeFor } from "../src/renderer/state.ts";
 import type { BuildMap, StepCard } from "../src/shared/api.ts";
 
 afterEach(cleanup);
@@ -38,6 +38,17 @@ describe("session state", () => {
     s = sessionReducer(s, { type: "done", ok: true, summary: "ok", costUsd: 0.5 });
     expect(s).toMatchObject({ running: false, pending: [], costUsd: 0.5, result: { ok: true } });
   });
+  it("tracks a cleanup run, and a check that failed before does not count against it", () => {
+    let c = cleanReducer(initialClean, { type: "clean-start" });
+    c = cleanReducer(c, { type: "clean", phase: "applied", applied: 3, skipped: [] });
+    c = cleanReducer(c, { type: "clean", phase: "check-start", name: "lint", command: "npm run lint" });
+    expect(c.checks[0]!.state).toBe("running");
+    c = cleanReducer(c, { type: "clean", phase: "check-done", result: { name: "lint", command: "npm run lint", ok: false, ms: 5, tail: "" } });
+    expect(c.checks[0]!.state).toBe("failed");
+    const result = { status: "merged" as const, branch: "b", report: { applied: [], skipped: [], touched: [] }, checks: [{ name: "lint", command: "npm run lint", ok: false, ms: 5, tail: "", failedBefore: true }], message: "ok" };
+    c = cleanReducer(c, { type: "clean", phase: "done", result });
+    expect(c).toMatchObject({ running: false, checks: [{ state: "failed-before" }] });
+  });
   it("follows the system theme only when asked", () => {
     expect(themeFor("system", true)).toBe("ink");
     expect(themeFor("paper", true)).toBe("paper");
@@ -63,5 +74,23 @@ describe("workspace (with the preview backend)", () => {
     fireEvent.click(screen.getByText("I'll write it"));
     await screen.findByText(/grounded the prompt/, {}, { timeout: 4000 });
     expect(screen.getByText("you write it")).toBeTruthy();
+  });
+
+  it("shows junk on the rail and cleans the safe findings behind the project's checks", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByRole("button", { name: /Cleanup, 9 to clean/ }));
+    await screen.findByText("Clean 4 on a branch");
+    // Code marked as yours is never chosen by default; findings without a fix cannot be chosen.
+    expect((screen.getByLabelText(/Clean: 6 lines of commented-out code/) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText(/Clean: zod is imported/) as HTMLInputElement).disabled).toBe(true);
+    // "Keep" drops a finding for good.
+    const axios = screen.getByText("axios is installed but never imported").closest(".finding") as HTMLElement;
+    fireEvent.click(axios.querySelector("button")!);
+    await screen.findByText("Clean 3 on a branch");
+    fireEvent.click(screen.getByText("Clean 3 on a branch"));
+    await screen.findByText(/Cleaned 3 items/, {}, { timeout: 6000 });
+    expect(screen.getByText("Merged")).toBeTruthy();
   });
 });

@@ -19,6 +19,7 @@ import {
   type AgentAdapter,
 } from "@workbench/core";
 import { buildMap, renderText } from "@workbench/map";
+import { IgnoreStore, KIND_LABEL, quarantine, scan, type Finding, type Fix } from "@workbench/cleanup";
 import { TerminalApprover } from "./approver.ts";
 import { c, renderCard } from "./ui.ts";
 
@@ -157,6 +158,87 @@ program
     const counts = gate.history.reduce<Record<string, number>>((m, card) => ((m[card.status] = (m[card.status] ?? 0) + 1), m), {});
     console.log(c.dim(`Steps: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}`));
     process.exitCode = ok ? 0 : 1;
+  });
+
+const FIX_LABEL: Record<Fix["type"], string> = { "delete-file": "delete file", "remove-lines": "remove lines", unexport: "make private", "remove-dependency": "remove package" };
+const CONF_LABEL = { high: c.mine("high  "), medium: c.warn("medium"), low: c.dim("low   ") } as const;
+
+program
+  .command("clean")
+  .description("Find junk (unused files, packages and code, AI leftovers, debug prints, stubs) and clean it safely")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .option("--json", "print findings as JSON")
+  .option("--fix <ids...>", "apply these findings on a branch, run your tests and build, merge only if they pass")
+  .option("--fix-safe", "apply every high-confidence fix that is not in code you marked as yours")
+  .option("--ignore <ids...>", "do not raise these findings again")
+  .action(async (o: { dir: string; json?: boolean; fix?: string[]; fixSafe?: boolean; ignore?: string[] }) => {
+    const root = await projectRoot(o.dir);
+    const result = await scan(root);
+    const pick = (ids: string[]) =>
+      ids.map((id) => {
+        const hits = result.findings.filter((f) => f.id.startsWith(id));
+        if (hits.length !== 1) {
+          console.error(c.fail(hits.length ? `${id} matches ${hits.length} findings; use more characters.` : `${id} is not a current finding.`) + " Run `wb clean` to see them.");
+          process.exit(2);
+        }
+        return hits[0]!;
+      });
+
+    if (o.ignore?.length) {
+      const store = new IgnoreStore(root);
+      for (const f of pick(o.ignore)) {
+        store.add(f.id, f.title);
+        console.log(`${c.dim("ignored")} ${f.title}`);
+      }
+      return;
+    }
+
+    if (o.fix?.length || o.fixSafe) {
+      const chosen = o.fixSafe ? result.findings.filter((f) => f.fix && f.confidence === "high" && !f.owned) : pick(o.fix!);
+      if (chosen.length === 0) {
+        console.log(c.dim("Nothing safe to fix automatically."));
+        return;
+      }
+      console.log(`${c.bold("Cleanup")} ${c.dim("·")} ${chosen.length} fix${chosen.length === 1 ? "" : "es"} on a separate branch first`);
+      const q = await quarantine(root, chosen, {
+        onEvent: (e) => {
+          if (e.type === "applied") for (const s of e.report.skipped) console.log(`  ${c.warn("skipped")} ${s.finding.title} ${c.dim(`(${s.reason})`)}`);
+          else if (e.type === "check-start") process.stdout.write(`  ${c.dim("running")} ${e.command} … `);
+          else if (e.type === "check-done") console.log(e.result.ok ? c.mine(`passed ${c.dim(`${(e.result.ms / 1000).toFixed(1)}s`)}`) : c.fail("failed"));
+          else if (e.type === "baseline") console.log(`  ${c.dim(`checking whether ${e.name} failed before the cleanup too …`)}`);
+        },
+      }).catch((err: Error) => {
+        console.error(c.fail(err.message));
+        process.exit(2);
+      });
+      for (const r of q.checks.filter((r) => !r.ok)) {
+        console.log(`\n${r.failedBefore ? c.warn(`${r.name} was already failing before the cleanup, so it did not block the merge.`) : c.fail(`${r.name} output:`)}`);
+        if (!r.failedBefore) console.log(c.dim(r.tail));
+      }
+      const mark = q.status === "merged" ? c.mine("✓ merged") : q.status === "failed" ? c.fail("✗ not merged") : c.dim("nothing to do");
+      console.log(`\n${mark} ${q.message}${q.status === "merged" && q.sha ? c.dim(`  (undo: wb undo ${q.sha.slice(0, 8)})`) : ""}`);
+      process.exitCode = q.status === "failed" ? 1 : 0;
+      return;
+    }
+
+    if (o.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(`${c.bold("Cleanup")} ${c.dim("·")} ${result.junkCount} to clean ${c.dim(`· ${result.findings.length} findings · ${result.ms} ms`)}`);
+    if (!result.findings.length) console.log(c.mine("Nothing to clean."));
+    const groups = new Map<Finding["kind"], Finding[]>();
+    for (const f of result.findings) groups.set(f.kind, [...(groups.get(f.kind) ?? []), f]);
+    for (const [kind, list] of groups) {
+      console.log(`\n${c.bold(KIND_LABEL[kind].toUpperCase())} ${c.dim(String(list.length))}`);
+      for (const f of list) {
+        const where = f.file ? c.dim(`${f.file}${f.line ? `:${f.line}` : ""}`) : "";
+        console.log(`  ${c.dim(f.id.slice(0, 7))}  ${CONF_LABEL[f.confidence]}  ${f.agentMade ? c.agent("agent ") : ""}${f.owned ? c.mine("yours ") : ""}${f.title}  ${f.fix ? c.dim(`[${FIX_LABEL[f.fix.type]}]`) : ""}`);
+        console.log(`  ${" ".repeat(7)}  ${" ".repeat(6)}  ${c.dim(f.evidence)}${where && !f.title.includes(f.file!) ? "  " + where : ""}`);
+      }
+    }
+    for (const s of result.skipped) console.log(c.warn(`\n${s.tool} did not run: `) + c.dim(s.reason));
+    if (result.findings.some((f) => f.fix)) console.log(c.dim(`\nClean: wb clean --fix <id> …   or   wb clean --fix-safe   ·   Keep: wb clean --ignore <id>`));
   });
 
 program
