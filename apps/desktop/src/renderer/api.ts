@@ -1,6 +1,7 @@
 import type { AgentStatus, CardAnswer, DesignFinding, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import mock from "./mock-data.json";
+import { mockCoach, mockSetHost } from "./mock-coach.ts";
 
 declare global {
   interface Window {
@@ -107,6 +108,10 @@ export function mockApi(): WorkbenchApi {
     const out: InfraStatus["plans"] = [];
     const base = { creates: [], env: [], envTargets: [], cost: "Free.", undo: "", input: {} };
     if (!resources.some((r) => r.provider === "neon")) out.push({ ...base, id: "neon:create-database", provider: "neon", action: "create-database", title: "Create a Neon Postgres database for next-rag", what: "Create a Neon project in aws-ap-southeast-1 (Singapore), and put its connection string in DATABASE_URL.", creates: ["Neon project next-rag (aws-ap-southeast-1, Postgres 17)"], env: ["DATABASE_URL"], envTargets: ["local", "host"], cost: "Free plan. Workbench warns at 80% of the monthly compute and storage.", undo: "Delete the project in the Neon console; Neon keeps it recoverable for 7 days." });
+    if (host === "render") {
+      if (!resources.some((r) => r.provider === "render")) out.push({ ...base, id: "render:create-service", provider: "render", action: "create-service", title: "Create Render web service next-rag", what: "Create a free Render web service in Singapore from dev/next-rag. Pushes to main will deploy.", creates: ["Render web service next-rag (free, singapore)"], cost: "Free: 750 instance hours a month; sleeps after 15 minutes idle.", undo: "Delete the service in its Render settings.", details: [{ label: "build", value: "npm ci && npm run build" }, { label: "start", value: "npm start" }] });
+      return out;
+    }
     if (!resources.some((r) => r.provider === "vercel")) out.push({ ...base, id: "vercel:create-project", provider: "vercel", action: "create-project", title: "Create Vercel project next-rag", what: "Create a Vercel project linked to dev/next-rag with the nextjs preset. Pushes to main will deploy.", creates: ["Vercel project next-rag"], cost: "Hobby plan (free). Note: Hobby is for non-commercial use.", undo: "Delete the project in its Vercel settings." });
     else if (Object.values(envState).some((e) => e.local && e.host === false)) out.push({ ...base, id: "vercel:sync-env", provider: "vercel", action: "sync-env", title: "Set env vars on Vercel", what: "Copy them from your .env.local to the Vercel project, encrypted.", env: Object.entries(envState).filter(([, e]) => e.local && e.host === false).map(([k]) => k), envTargets: ["host"] });
     return out;
@@ -117,12 +122,17 @@ export function mockApi(): WorkbenchApi {
       { info: P("neon", "Neon Postgres", "database", "Free plan: 100 CU-hours and 1 GB storage per project each month."), connected: connected.has("neon"), account: connected.has("neon") ? "dev@example.com" : undefined },
       { info: P("auth", "Auth (Auth.js / sessions)", "auth", "Runs in your app; no service, no cost.", false), connected: true },
       { info: P("vercel", "Vercel", "hosting", "Hobby: 100 deployments a day, 100 GB transfer a month."), connected: connected.has("vercel"), account: connected.has("vercel") ? "dev" : undefined },
+      { info: P("render", "Render", "hosting", "Free web services: 750 instance hours a month per workspace; they sleep after 15 minutes idle and take about a minute to wake."), connected: connected.has("render"), account: connected.has("render") ? "dev" : undefined },
     ],
     resources,
     env: Object.entries(envState).map(([key, e]) => ({ key, ...e })).sort((a, b) => a.key.localeCompare(b.key)),
     envFile: ".env.local",
     plans: planList(),
+    host,
+    hostChosen,
   });
+  let host: "vercel" | "render" = "vercel";
+  let hostChosen = false;
   if (hash.includes("deployed")) {
     resources = [...resources, { provider: "neon", kind: "database", id: "p", name: "next-rag", url: "https://console.neon.tech" }, { provider: "vercel", kind: "project", id: "prj", name: "next-rag" }, { provider: "vercel", kind: "deployment", id: "dpl", name: "3f9c2a7", url: "https://next-rag-dev.vercel.app" }];
     envState.DATABASE_URL = { local: true, host: true };
@@ -160,7 +170,15 @@ export function mockApi(): WorkbenchApi {
     return a;
   };
 
+  const coach = mockCoach(hash, emit, () => (open = true));
   const api: WorkbenchApi = {
+    ...coach,
+    async setHost(h) {
+      const next = mockSetHost(infraStatus(), h);
+      host = next.host;
+      hostChosen = true;
+      return infraStatus();
+    },
     async pickProject() {
       open = true;
       return api.project();
@@ -173,7 +191,13 @@ export function mockApi(): WorkbenchApi {
       return open ? { root: "/home/dev/next-rag", name: "next-rag", branch: "main", clean: true } : null;
     },
     async map() {
-      return mock.map as never;
+      if (!hash.includes("planned")) return mock.map as never;
+      const planned = [
+        { id: "planned:pages:/upload", lane: "pages", label: "/upload", detail: "Planned page", planned: true },
+        { id: "planned:api:post /api/upload", lane: "api", label: "POST /api/upload", detail: "Planned route", planned: true },
+        { id: "planned:data:slides", lane: "data", label: "slides", detail: "Planned table", planned: true },
+      ];
+      return { ...mock.map, boxes: [...mock.map.boxes, ...planned] } as never;
     },
     async readFile(rel) {
       const text = (mock.files as Record<string, string>)[rel] ?? "// (not in the preview data)";
@@ -322,6 +346,9 @@ export function mockApi(): WorkbenchApi {
         } else if (plan.action === "create-project") {
           resources = [...resources, { provider: "vercel", kind: "project", id: "prj", name: "next-rag" }];
           for (const e of Object.values(envState)) e.host = false;
+        } else if (plan.action === "create-service") {
+          resources = [...resources, { provider: "render", kind: "service", id: "srv", name: "next-rag", url: "https://next-rag.onrender.com" }];
+          for (const e of Object.values(envState)) e.host = e.local;
         } else for (const e of Object.values(envState)) if (e.local) e.host = true;
         emit({ type: "infra", ok: true, summary: plan.title.replace(/^Create/, "Created").replace(/^Set/, "Set") + "." });
       }

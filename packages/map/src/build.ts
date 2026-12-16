@@ -66,7 +66,7 @@ export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise
   if (deps.has("prisma") || deps.has("@prisma/client") || all.files.some((f) => f.endsWith("schema.prisma"))) frameworks.add("prisma");
   for (const f of facts.values()) {
     for (const a of f.apps) frameworks.add(a.kind);
-    if (f.lang === "python" && f.imports.some((i) => i.source === "sqlalchemy" || i.source.startsWith("sqlalchemy.") || i.source === "sqlmodel")) frameworks.add("sqlalchemy");
+    if (f.lang === "python" && f.imports.some((i) => i.source === "sqlalchemy" || i.source.startsWith("sqlalchemy.") || i.source === "sqlmodel" || i.source === "flask_sqlalchemy")) frameworks.add("sqlalchemy");
   }
 
   const boxes: MapBox[] = [];
@@ -100,8 +100,18 @@ export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise
     for (const route of f.routes) {
       const ownPrefix = (route.owner && f.routerPrefixes[route.owner]) || "";
       const mount = prefixFor.get(`${f.file}#${route.owner ?? ""}`) ?? prefixFor.get(`${f.file}#*`) ?? "";
-      const full = normalisePath(mount + ownPrefix + route.path);
       const kind = f.lang === "python" ? (f.imports.some((i) => i.source.startsWith("flask")) ? "Flask" : "FastAPI") : "Express";
+      // Flask: register_blueprint(url_prefix=) replaces the Blueprint's own prefix; elsewhere prefixes add up.
+      const full = normalisePath(kind === "Flask" && mount ? mount + route.path : mount + ownPrefix + route.path);
+      if (route.view) {
+        // A server-rendered page: the route returns HTML from a template.
+        const id = `page:${full}`;
+        if (!boxes.some((b) => b.id === id)) {
+          box({ id, lane: "pages", label: full, detail: `${kind} page${route.handler ? ` → ${route.handler}()` : ""} renders ${route.view}`, file: f.file, line: route.line });
+          entryOf.set(id, f.file);
+        }
+        continue;
+      }
       const id = `api:${full}`;
       const existing = boxes.find((b) => b.id === id);
       if (existing) {
@@ -115,11 +125,21 @@ export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise
     }
   }
 
+  // Static files served by the app.
+  for (const f of facts.values()) {
+    for (const st of f.statics) {
+      if (!all.files.some((x) => x.startsWith(st.dir.replace(/\/$/, "") + "/"))) continue;
+      box({ id: `page:static:${st.dir}`, lane: "pages", label: `${st.dir.replace(/\/$/, "")}/`, detail: "Static files", file: f.file, line: st.line });
+    }
+  }
+
   // 3. Data: tables and database drivers.
   const tableBySymbol = new Map<string, string>(); // `${file}#${symbol}` -> box id
   for (const f of facts.values()) {
     for (const t of f.tables) {
-      const id = box({ id: `table:${t.name}`, lane: "data", label: t.name, detail: f.lang === "python" ? `Table (SQLAlchemy model ${t.symbol})` : "Table (Drizzle)", file: f.file, line: t.line });
+      const orm = t.orm ?? (f.lang === "python" ? "SQLAlchemy" : "Drizzle");
+      const detail = orm === "Mongoose" ? `Collection (Mongoose model ${t.symbol})` : orm === "Drizzle" ? "Table (Drizzle)" : `Table (${orm} model ${t.symbol})`;
+      const id = box({ id: `table:${t.name}`, lane: "data", label: t.name, detail, file: f.file, line: t.line });
       tableBySymbol.set(`${f.file}#${t.symbol}`, id);
     }
   }

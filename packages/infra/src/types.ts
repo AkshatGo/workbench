@@ -1,11 +1,13 @@
 /**
  * Infra: Workbench connects the accounts a developer already has (GitHub,
- * Neon, Vercel, an auth library) instead of hosting anything itself. Every
+ * Neon, Vercel, Render, an auth library) instead of hosting anything itself. Every
  * action that creates or changes something in the cloud is a Provision step:
  * shown as a card first, run only after the developer accepts it.
  */
 
-export type ProviderId = "github" | "neon" | "auth" | "vercel";
+export type ProviderId = "github" | "neon" | "auth" | "vercel" | "render";
+/** Where the app runs. */
+export type HostId = "vercel" | "render";
 export type ProviderKind = "repo" | "database" | "auth" | "hosting";
 
 /** A fetch the providers call; tests pass a fake. */
@@ -50,6 +52,8 @@ export interface ProvisionPlan {
   cost: string;
   /** How to undo it. */
   undo: string;
+  /** Extra facts the card should show, e.g. build and start commands. */
+  details?: { label: string; value: string }[];
   /** Values only the developer can get (e.g. OAuth app keys), with where to get them. */
   manual?: { key: string; how: string; url: string }[];
   input: Record<string, unknown>;

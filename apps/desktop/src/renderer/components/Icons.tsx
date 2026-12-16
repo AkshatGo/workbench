@@ -67,6 +67,21 @@ export const IconShip = (p: P) => (
     <path d="M3 13.5v3.5h14v-3.5" />
   </S>
 );
+/** Idea Room: a compass over a sheet. */
+export const IconIdea = (p: P) => (
+  <S {...p}>
+    <circle cx="10" cy="4.5" r="1.5" />
+    <path d="M9.2 6L5 17M10.8 6L15 17M6.5 13h7" />
+  </S>
+);
+/** Recap: a loop closing back on itself. */
+export const IconRecap = (p: P) => (
+  <S {...p}>
+    <path d="M16 10a6 6 0 1 1-2-4.5" />
+    <path d="M14.5 2.5v3.5H11" />
+    <path d="M7.5 10l2 2 3.5-4" />
+  </S>
+);
 /** The Workbench mark: a set square over a rule. */
 export const Mark = ({ size = 28 }: P) => (
   <svg width={size} height={size} viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth={1.5} aria-label="Workbench">

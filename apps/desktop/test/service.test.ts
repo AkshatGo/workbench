@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CliAgentAdapter, customPreset, openKeyStore } from "@workbench/core";
+import { scriptedModel } from "@workbench/coach";
 import { WorkbenchService } from "../src/main/service.ts";
 import type { UiEvent } from "../src/shared/api.ts";
 
@@ -194,5 +195,111 @@ describe("desktop backend service", () => {
     expect(report.items.find((i) => i.id === "secrets")!.status).toBe("pass");
     expect(events.filter((e) => e.type === "ship")).toHaveLength(report.items.length);
     await expect(svc.connectAccount("auth" as never, "x")).rejects.toThrow(/Unknown account/);
+  });
+
+  it("runs the Idea Room to a saved brief, draws planned boxes, ticks a step off, and recaps without leaking the answer key", async () => {
+    const brief = {
+      title: "Clinic queue",
+      forWho: "small clinics",
+      problem: "Patients wait without knowing their turn.",
+      firstSlice: { summary: "Add a patient; they see their place.", steps: [
+        { title: "Edit the readme", prompt: "edit readme", minutes: 30, must: true },
+        { title: "SMS when it is your turn", prompt: "Send an SMS.", minutes: 600, must: false },
+      ] },
+      outOfScope: ["Payments"],
+      killQuestions: ["Will receptionists use it?"],
+      stack: { language: "javascript", framework: "express", data: null, ai: null, host: "render" },
+      map: { pages: ["/queue"], api: ["POST /api/queue"], data: ["queue"], ai: [], services: [] },
+    };
+    const model = scriptedModel([
+      { candidates: [{ title: "Clinic queue", pitch: "Live queue.", forWho: "small clinics", value: 5, effort: 2, why: "Daily pain.", risk: "Adoption" }] },
+      brief,
+      { questions: [{ concept: "new file", question: "What does new.ts export?", choices: ["n = 1", "nothing"], answer: 0, explain: "It exports n.", file: "new.ts" }] },
+    ]);
+    const root = repo({ "README.md": "hello\n", ".gitignore": ".env\n" });
+    const dataDir = mkdtempSync(path.join(tmpdir(), "wb-data-"));
+    const events: UiEvent[] = [];
+    const keys = await openKeyStore({ dir: dataDir, forceFile: true });
+    const svc = new WorkbenchService({ dataDir, keys, emit: (e) => events.push(e), agents: () => [fakeAgent()], model: () => model });
+    const waitFor = async (pred: (e: UiEvent) => boolean) => {
+      for (let i = 0; i < 1500; i++) {
+        const hit = events.find(pred);
+        if (hit) return hit;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("timed out");
+    };
+    await svc.openProject(root);
+
+    let room = await svc.ideaCompare({ profile: { hours: 4, skills: "JS", stack: "javascript" }, ideas: ["clinic queue"], existing: false });
+    expect(room.candidates[0]).toMatchObject({ id: "a", value: 5 });
+    room = await svc.ideaRescore("a", { effort: 3 });
+    expect(room.candidates[0]).toMatchObject({ effort: 3, scoredBy: "you" });
+    room = await svc.ideaPick("a");
+    expect(room.brief!.title).toBe("Clinic queue");
+    await svc.ideaEditBrief({ title: "Clinic queue v1", createdAt: "x" } as never);
+    // The room survives a restart.
+    const again = new WorkbenchService({ dataDir, keys, emit: () => {} });
+    expect((await again.idea())!.brief!.title).toBe("Clinic queue v1");
+
+    const saving = svc.ideaSave();
+    const card = (await waitFor((e) => e.type === "card")) as Extract<UiEvent, { type: "card" }>;
+    expect(card.card.files).toContain("BRIEF.md");
+    await svc.answerCard(card.card.id, { kind: "accept" });
+    expect((await saving).ok).toBe(true);
+    expect(readFileSync(path.join(root, "BRIEF.md"), "utf8")).toContain("# Clinic queue v1");
+    expect((await svc.idea())!.phase).toBe("saved");
+    const planned = (await svc.map()).boxes.filter((b) => b.planned).map((b) => b.label);
+    expect(planned).toEqual(expect.arrayContaining(["/queue", "POST /api/queue", "queue"]));
+
+    // A sprint with too little time suggests cutting the nice-to-have.
+    let sprint = await svc.sprintStart(new Date(Date.now() + 3 * 3600_000).toISOString(), { questions: true, keepWarm: false });
+    expect(sprint.cut!.drop.map((d) => d.title)).toEqual(["SMS when it is your turn"]);
+    sprint = await svc.sprintCut(["SMS when it is your turn"]);
+    expect(sprint.cut!.drop).toEqual([]);
+    expect((await svc.brief())!.outOfScope).toContain("SMS when it is your turn (cut in Sprint mode)");
+
+    // Working on the step through a session ticks it off.
+    await svc.startSession({ task: "edit readme", agent: "fake", mode: "pair", budgetUsd: 1, step: "Edit the readme" });
+    const answered = new Set<string>([card.card.id]);
+    for (let i = 0; i < 1500 && !events.some((e) => e.type === "done"); i++) {
+      const open = events.find((e): e is Extract<UiEvent, { type: "card" }> => e.type === "card" && !answered.has(e.card.id));
+      if (open) {
+        answered.add(open.card.id);
+        await svc.answerCard(open.card.id, { kind: "accept" });
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await waitFor((e) => e.type === "done");
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await svc.brief())!.firstSlice.steps[0]!.done).toBe(true);
+
+    const recap = await svc.recap();
+    expect(recap.questions).toHaveLength(1);
+    expect(recap.questions[0]).toMatchObject({ answer: -1, explain: "" });
+    const [r] = await svc.recapAnswer([{ id: recap.questions[0]!.id, choice: 0 }]);
+    expect(r).toMatchObject({ outcome: "correct", explain: "It exports n." });
+    expect((await svc.recapSave()).ok).toBe(true);
+    expect(readFileSync(path.join(root, "NOTES.md"), "utf8")).toContain("new file");
+    await svc.sprintStop();
+    svc.dispose();
+  });
+
+  it("chooses the host until one is linked, and starts a new project from a brief", async () => {
+    const { root, svc, dataDir } = await setup({ "README.md": "x\n", "package.json": JSON.stringify({ name: "a", scripts: { start: "node index.js" }, dependencies: { express: "4" } }), "index.js": "require('express')().listen(process.env.PORT);\n" });
+    await svc.openProject(root);
+    expect((await svc.infraStatus()).host).toBe("render");
+    const s = await svc.setHost("vercel");
+    expect(s).toMatchObject({ host: "vercel", hostChosen: true });
+    await expect(svc.setHost("fly" as never)).rejects.toThrow(/Unknown host/);
+
+    await svc.ideaCompare({ profile: { hours: 2, skills: "", stack: "python" }, ideas: ["hostel expense splitter"], existing: false });
+    await svc.ideaPick("a");
+    expect(svc.suggestedProjectName()).toMatch(/^[a-z0-9-]+$/);
+    const dir = path.join(dataDir, "fresh-project");
+    await expect(svc.ideaNewProject("relative/path")).rejects.toThrow(/Choose a folder/);
+    const p = await svc.ideaNewProject(dir);
+    expect(p.root).toBe(dir);
+    expect(readFileSync(path.join(dir, "BRIEF.md"), "utf8")).toContain("hostel expense splitter");
   });
 });

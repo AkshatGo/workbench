@@ -22,6 +22,7 @@ interface Props {
   onShip: () => void;
   onDeploy: () => void;
   onTheme: (id: string) => void;
+  onHost: (host: "vercel" | "render") => void;
 }
 
 const MARK = { pass: "✓", warn: "!", fail: "✗", skip: "–" } as const;
@@ -29,8 +30,12 @@ const DEPLOY_STEPS = ["PUSHING", "QUEUED", "BUILDING", "READY"];
 
 export function Ship(p: Props) {
   const fails = p.ship.filter((i) => i.status === "fail").length;
-  const live = p.status?.resources.find((r) => r.kind === "deployment");
-  const canDeploy = !!p.status?.resources.some((r) => r.provider === "vercel" && r.kind === "project") && !!p.status?.providers.find((x) => x.info.id === "vercel")?.connected;
+  const host = p.status?.host ?? "vercel";
+  const hostName = host === "render" ? "Render" : "Vercel";
+  const isLink = (r: { provider: string; kind: string }) => (r.provider === "vercel" && r.kind === "project") || (r.provider === "render" && r.kind === "service");
+  const linked = p.status?.resources.find(isLink);
+  const live = [...(p.status?.resources ?? [])].reverse().find((r) => r.kind === "deployment" || (r.provider === "render" && r.kind === "service" && r.url));
+  const canDeploy = !!p.status?.resources.some((r) => r.provider === host && isLink(r)) && !!p.status?.providers.find((x) => x.info.id === host)?.connected;
   return (
     <div className="ship" aria-label="Ship">
       <header className="cleanup-head">
@@ -53,13 +58,28 @@ export function Ship(p: Props) {
         <button className="btn" onClick={p.onShip} disabled={p.busy}>
           {p.shipRunning ? "Checking…" : "Run Ship check"}
         </button>
-        <button className="btn primary" onClick={p.onDeploy} disabled={p.busy || !canDeploy} title={canDeploy ? "Ship check, then a Deploy card" : "Connect Vercel and create the project first"}>
+        <button className="btn primary" onClick={p.onDeploy} disabled={p.busy || !canDeploy} title={canDeploy ? "Ship check, then a Deploy card" : `Connect ${hostName} and create the ${host === "render" ? "service" : "project"} first`}>
           Deploy
         </button>
       </header>
 
       <div className="ship-grid">
         <div className="ship-col">
+          <Section label="Runs on" note={linked ? "linked" : p.status?.hostChosen ? "your choice" : "suggested for this stack"}>
+            <div className="row">
+              <div className="seg" role="radiogroup" aria-label="Host">
+                {(["vercel", "render"] as const).map((h) => (
+                  <button key={h} role="radio" aria-checked={host === h} aria-pressed={host === h} disabled={p.busy || (!!linked && linked.provider !== h)} onClick={() => host !== h && p.onHost(h)}>
+                    {h === "vercel" ? "Vercel" : "Render"}
+                  </button>
+                ))}
+              </div>
+              <span className="dim" style={{ fontSize: "var(--fs-s)" }}>
+                {linked ? `Deploys to ${hostName}. To move, delete the ${linked.provider === "render" ? "service" : "project"} there first.` : host === "render" ? "A long-running server: good for Express, Flask and FastAPI. Free services sleep after 15 minutes idle." : "Serverless: best for Next.js. Free Hobby plan is for non-commercial use."}
+              </span>
+            </div>
+          </Section>
+
           <Section label="Accounts">
             {p.status?.providers.map((pr) => (
               <Account key={pr.info.id} pr={pr} busy={p.busy} onConnect={p.onConnect} onDisconnect={p.onDisconnect} />

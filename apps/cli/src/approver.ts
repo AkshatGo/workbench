@@ -4,7 +4,7 @@ import { c, renderCard } from "./ui.ts";
 
 /** Shows each step card in the terminal and waits for a key. */
 export class TerminalApprover implements Approver {
-  constructor(private opts: { autoAcceptLow?: boolean } = {}) {}
+  constructor(private opts: { autoAcceptLow?: boolean; onAnswer?: (cardId: string, answer: string) => void } = {}) {}
 
   async review(card: StepCard): Promise<CardAnswer> {
     process.stdout.write("\n" + renderCard(card) + "\n");
@@ -20,7 +20,14 @@ export class TerminalApprover implements Approver {
     try {
       for (;;) {
         const a = (await rl.question(`  ${c.bold("[a]")}ccept  ${c.bold("[r]")}eject  ${c.bold("[v]")}iew all  ${c.bold("[q]")}uit  › `)).trim().toLowerCase();
-        if (a === "a" || a === "y") return { kind: "accept" };
+        if (a === "a" || a === "y") {
+          if (card.question) {
+            // Pair mode: one optional line, kept for the Recap.
+            const ans = (await rl.question(`  ${c.agent("?")} ${card.question} ${c.dim("(Enter skips) ›")} `)).trim();
+            if (ans) this.opts.onAnswer?.(card.id, ans);
+          }
+          return { kind: "accept" };
+        }
         if (a === "v") {
           process.stdout.write(renderCard(card, { full: true }) + "\n");
           continue;

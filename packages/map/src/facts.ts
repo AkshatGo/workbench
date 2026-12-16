@@ -15,6 +15,8 @@ export interface RouteFact {
   owner?: string;
   /** Function that handles it, when named. */
   handler?: string;
+  /** Template the handler renders (Flask render_template, Express res.render): a server-rendered page. */
+  view?: string;
 }
 
 export interface MountFact {
@@ -33,7 +35,9 @@ export interface FileFacts {
   routerPrefixes: Record<string, string>;
   /** app.use("/x", router), app.include_router(router, prefix=), app.register_blueprint(bp, url_prefix=). */
   mounts: MountFact[];
-  tables: { name: string; symbol: string; line: number }[];
+  tables: { name: string; symbol: string; line: number; orm?: string }[];
+  /** Folders served as static files (express.static("public"), Flask static_folder). */
+  statics: { dir: string; line: number }[];
   fetches: { url: string; line: number }[];
   env: string[];
   /** Well-known SDK modules this file imports. */
@@ -43,5 +47,5 @@ export interface FileFacts {
 }
 
 export function emptyFacts(file: string, lang: "javascript" | "python"): FileFacts {
-  return { file, lang, imports: [], exports: [], routes: [], routerPrefixes: {}, mounts: [], tables: [], fetches: [], env: [], sdkModules: [], apps: [] };
+  return { file, lang, imports: [], exports: [], routes: [], routerPrefixes: {}, mounts: [], tables: [], statics: [], fetches: [], env: [], sdkModules: [], apps: [] };
 }

@@ -4,6 +4,7 @@ import { ProviderError, type Fetch, type ProviderId } from "./types.ts";
 export interface Client {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
+  put<T>(path: string, body: unknown): Promise<T>;
   del(path: string): Promise<void>;
 }
 
@@ -44,6 +45,7 @@ export function client(provider: ProviderId, base: string, token: string, fetchI
   return {
     get: (p) => call("GET", p),
     post: (p, b) => call("POST", p, b),
+    put: (p, b) => call("PUT", p, b),
     del: (p) => call("DELETE", p),
   };
 }

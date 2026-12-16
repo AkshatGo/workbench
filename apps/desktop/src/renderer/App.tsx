@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import type { AgentStatus, BuildMap, DesignFinding, InfraStatus, Meter, Mode, ProjectInfo, ScanResult, Settings, ShipItem, StepCard, TimelineItem } from "../shared/api.ts";
+import type { AgentStatus, BuildMap, DesignFinding, IdeaRoomState, InfraStatus, Meter, Mode, ProjectInfo, Recap as RecapData, ScanResult, Settings, ShipItem, SliceStep, SprintStatus, StepCard, TimelineItem } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import { wb } from "./api.ts";
-import { Drawer, Rail, TopBar } from "./components/Chrome.tsx";
+import { Drawer, Rail, TopBar, type MainView } from "./components/Chrome.tsx";
 import { Cleanup } from "./components/Cleanup.tsx";
 import { CodePeek } from "./components/CodePeek.tsx";
 import { Home } from "./components/Home.tsx";
+import { IdeaRoom } from "./components/IdeaRoom.tsx";
+import { Recap } from "./components/Recap.tsx";
+import { SprintPanel, SprintPill } from "./components/Sprint.tsx";
 import { MapCanvas } from "./components/MapCanvas.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
 import { Ship, type DeployState } from "./components/Ship.tsx";
@@ -31,7 +34,18 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
-  const [main, setMain] = useState<"map" | "clean" | "ship">(() => (typeof location === "undefined" ? "map" : location.hash.includes("clean") ? "clean" : location.hash.includes("ship") ? "ship" : "map"));
+  const [main, setMain] = useState<MainView>(() => {
+    const h = typeof location === "undefined" ? "" : location.hash;
+    return h.includes("clean") ? "clean" : h.includes("ship") ? "ship" : h.includes("recap") ? "recap" : h.includes("idea") || h.includes("brief") ? "idea" : "map";
+  });
+  const [room, setRoom] = useState<IdeaRoomState | null>(null);
+  const [homeIdea, setHomeIdea] = useState(() => typeof location !== "undefined" && /idea|brief/.test(location.hash) && !location.hash.includes("open"));
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [recap, setRecap] = useState<RecapData | null>(null);
+  const [recapLoading, setRecapLoading] = useState(false);
+  const [recapDue, setRecapDue] = useState(false);
+  const [sprint, setSprint] = useState<SprintStatus>({ settings: null, minutesLeft: null, timer: null, cut: null, warm: null });
+  const [showSprint, setShowSprint] = useState(() => typeof location !== "undefined" && location.hash.includes("sprintpanel"));
   const [infra, setInfra] = useState<InfraStatus | null>(null);
   const [meters, setMeters] = useState<Meter[]>([]);
   const [shipItems, setShipItems] = useState<ShipItem[]>([]);
@@ -69,6 +83,7 @@ export function App() {
       setSettings(await wb.settings());
       setKeyInfo(await wb.keyStatus());
       setAgents(await wb.agents());
+      setRoom(await wb.idea());
       const p = await wb.project();
       if (p) setProject(p);
     })().catch(fail);
@@ -119,6 +134,7 @@ export function App() {
     setOwners(await wb.owners());
     setTimeline(await wb.timeline());
     setProject(await wb.project());
+    setSprint(await wb.sprint());
     void rescan(); // in the background: the junk count on the rail
   }, [rescan]);
   useEffect(() => {
@@ -141,12 +157,17 @@ export function App() {
           setDeployState({ state: e.state, url: e.url, message: e.message });
           return;
         }
+        if (e.type === "warm") {
+          void wb.sprint().then(setSprint);
+          return;
+        }
         if (e.type === "clean") {
           cleanDispatch(e);
           if (e.phase === "done") loadProject().catch(fail);
           return;
         }
         dispatch(e);
+        if (e.type === "done" && e.ok) setRecapDue(true);
         if (e.type === "done" || e.type === "error") {
           loadProject().catch(fail);
           if (e.type === "error") setDrawer(true);
@@ -158,6 +179,104 @@ export function App() {
   const current: StepCard | undefined = session.pending[0];
   const touched = useMemo(() => (map && current ? touchedBoxes(map, current.files) : new Set<string>()), [map, current]);
 
+  // The sprint timer is computed in main; refresh it each minute.
+  useEffect(() => {
+    if (!project || !sprint.settings) return;
+    const t = setInterval(() => void wb.sprint().then(setSprint).catch(() => {}), 30_000);
+    return () => clearInterval(t);
+  }, [project?.root, sprint.settings]);
+
+  /** Idea Room calls run one at a time and may wait on the model. */
+  const ideaCall = async (fn: () => Promise<IdeaRoomState | null>) => {
+    setIdeaBusy(true);
+    try {
+      setRoom(await fn());
+    } catch (e) {
+      fail(e);
+    } finally {
+      setIdeaBusy(false);
+    }
+  };
+
+  const startStep = (step: SliceStep) => {
+    setMain("map");
+    setView("steps");
+    void wb.startSession({ task: step.prompt, agent: settings.agent, mode: settings.mode, budgetUsd: settings.budgetUsd, step: step.title }).catch(fail);
+  };
+
+  const loadRecap = async () => {
+    setRecapLoading(true);
+    try {
+      setRecap(await wb.recap());
+      setRecapDue(false);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setRecapLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (project && main === "recap" && !recap && !recapLoading) void loadRecap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.root, main]);
+
+  const sprintCall = async (fn: () => Promise<SprintStatus>) => {
+    try {
+      setSprint(await fn());
+      setMap(await wb.map());
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const ideaRoom = (inProject: boolean, onClose?: () => void) => (
+    <IdeaRoom
+      room={room}
+      inProject={inProject}
+      busy={ideaBusy || session.running}
+      onCompare={(input) => ideaCall(() => wb.ideaCompare(input))}
+      onRescore={(id, sc) => void ideaCall(() => wb.ideaRescore(id, sc))}
+      onPick={(id) => ideaCall(() => wb.ideaPick(id))}
+      onEdit={(patch) => void ideaCall(() => wb.ideaEditBrief(patch))}
+      onSave={async () => {
+        setIdeaBusy(true);
+        try {
+          const r = await wb.ideaSave();
+          if (!r.ok) fail(r.message);
+          setRoom(await wb.idea());
+          setMap(await wb.map());
+          setTimeline(await wb.timeline());
+        } catch (e) {
+          fail(e);
+        } finally {
+          setIdeaBusy(false);
+        }
+      }}
+      onNewProject={async () => {
+        setIdeaBusy(true);
+        try {
+          const p = await wb.ideaNewProject();
+          setRoom(await wb.idea());
+          if (p) {
+            dispatch({ type: "reset" });
+            setScan(null);
+            setHomeIdea(false);
+            setMain("idea");
+            setProject(p);
+            setSettings(await wb.settings());
+          }
+        } catch (e) {
+          fail(e);
+        } finally {
+          setIdeaBusy(false);
+        }
+      }}
+      onReset={() => void ideaCall(() => wb.ideaReset())}
+      onStartStep={inProject ? startStep : undefined}
+      onClose={onClose}
+    />
+  );
+
   const open = async (root?: string) => {
     try {
       const p = root ? await wb.openProject(root) : await wb.pickProject();
@@ -165,6 +284,9 @@ export function App() {
         dispatch({ type: "reset" });
         cleanDispatch({ type: "clean-reset" });
         setScan(null);
+        setRecap(null);
+        setRecapDue(false);
+        setHomeIdea(false);
         setProject(p);
         setSettings(await wb.settings());
       }
@@ -178,7 +300,11 @@ export function App() {
   if (!project) {
     return (
       <>
-        <Home recent={settings.recent} agents={agents} keySet={keyInfo.set} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} />
+        {homeIdea ? (
+          <div className="home-idea">{ideaRoom(false, () => setHomeIdea(false))}</div>
+        ) : (
+          <Home recent={settings.recent} agents={agents} keySet={keyInfo.set} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} onIdea={() => setHomeIdea(true)} ideaTitle={room && !room.existing && room.phase !== "saved" ? (room.brief?.title ?? "your ideas") : null} />
+        )}
         {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} />}
         {error && <div className="toast" role="alert">{error}</div>}
       </>
@@ -195,6 +321,7 @@ export function App() {
         pending={session.pending.length}
         junk={scan?.junkCount ?? null}
         shipFails={shipItems.length ? shipItems.filter((i) => i.status === "fail").length : null}
+        recapDue={recapDue}
         onSettings={() => setShowSettings(true)}
         onHome={() => !session.running && !cleanRun.running && setProject(null)}
       />
@@ -211,8 +338,53 @@ export function App() {
         running={session.running}
         theme={theme}
         onTheme={() => saveSettings({ theme: theme === "paper" ? "ink" : "paper" })}
+        sprint={
+          <span className="sprint-slot">
+            <SprintPill sprint={sprint} onClick={() => setShowSprint((x) => !x)} />
+            {showSprint && (
+              <SprintPanel
+                sprint={sprint}
+                busy={session.running}
+                onStart={(d, o) => sprintCall(() => wb.sprintStart(d, o))}
+                onUpdate={(patch) => void sprintCall(() => wb.sprintUpdate(patch))}
+                onStop={() => void sprintCall(() => wb.sprintStop())}
+                onCut={(titles) => void sprintCall(() => wb.sprintCut(titles))}
+                onReadme={async () => {
+                  try {
+                    const r = await wb.writeReadme();
+                    if (!r.ok) fail(r.message);
+                    setTimeline(await wb.timeline());
+                  } catch (e) {
+                    fail(e);
+                  }
+                }}
+                onClose={() => setShowSprint(false)}
+              />
+            )}
+          </span>
+        }
       />
-      {main === "ship" ? (
+      {main === "idea" ? (
+        <div className="mapcell">{ideaRoom(true)}</div>
+      ) : main === "recap" ? (
+        <div className="mapcell">
+          <Recap
+            recap={recap}
+            loading={recapLoading}
+            onLoad={() => void loadRecap()}
+            onAnswer={(a) => wb.recapAnswer(a).catch((e) => (fail(e), []))}
+            onSave={async () => {
+              try {
+                const r = await wb.recapSave();
+                if (!r.ok) fail(r.message);
+                setTimeline(await wb.timeline());
+              } catch (e) {
+                fail(e);
+              }
+            }}
+          />
+        </div>
+      ) : main === "ship" ? (
         <div className="mapcell">
           <Ship
             status={infra}
@@ -253,6 +425,7 @@ export function App() {
                 setDeployState((d) => (r.ok ? { state: "READY", url: r.url } : { ...(d ?? { state: "STOPPED" }), state: "STOPPED", message: r.message }));
               })
             }
+            onHost={(h) => infraCall(async () => setInfra(await wb.setHost(h)))}
             onTheme={(id) =>
               infraCall(async () => {
                 const r = await wb.applyTheme(id);

@@ -13,3 +13,4 @@ export * from "./agents/registry.ts";
 export * from "./keychain.ts";
 export * from "./owners.ts";
 export * from "./session.ts";
+export * from "./ledger.ts";

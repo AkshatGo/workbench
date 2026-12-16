@@ -22,6 +22,8 @@ export interface MapBox {
   /** Where it is defined, relative to the root. */
   file?: string;
   line?: number;
+  /** In the brief but not in the code yet: drawn dashed. */
+  planned?: boolean;
 }
 
 export interface MapEdge {

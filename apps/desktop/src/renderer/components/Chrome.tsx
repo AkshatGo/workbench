@@ -1,11 +1,15 @@
 import type { AgentStatus, BuildMap, Mode, ProjectInfo } from "../../shared/api.ts";
-import { IconClean, IconMap, IconShip, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
+import { IconClean, IconIdea, IconMap, IconRecap, IconShip, IconMoon, IconSettings, IconSteps, IconSun, IconTimeline, Mark } from "./Icons.tsx";
+
+export type MainView = "map" | "idea" | "clean" | "ship" | "recap";
 
 interface RailProps {
   view: string;
   onView: (v: "steps" | "timeline") => void;
-  main: "map" | "clean" | "ship";
-  onMain: (m: "map" | "clean" | "ship") => void;
+  main: MainView;
+  onMain: (m: MainView) => void;
+  /** A finished session waits for its recap. */
+  recapDue: boolean;
   pending: number;
   /** Findings worth cleaning; null while the first scan runs. */
   junk: number | null;
@@ -15,7 +19,7 @@ interface RailProps {
   onHome: () => void;
 }
 
-export function Rail({ view, onView, main, onMain, pending, junk, shipFails, onSettings, onHome }: RailProps) {
+export function Rail({ view, onView, main, onMain, pending, junk, shipFails, recapDue, onSettings, onHome }: RailProps) {
   return (
     <nav className="rail" aria-label="Workbench">
       <button className="mark" onClick={onHome} title="Home" aria-label="Home" style={{ border: 0 }}>
@@ -23,6 +27,9 @@ export function Rail({ view, onView, main, onMain, pending, junk, shipFails, onS
       </button>
       <button aria-current={main === "map" ? "page" : undefined} onClick={() => onMain("map")} title="Build map" aria-label="Build map">
         <IconMap />
+      </button>
+      <button aria-current={main === "idea" ? "page" : undefined} onClick={() => onMain("idea")} title="Idea Room: what to build next" aria-label="Idea Room">
+        <IconIdea />
       </button>
       <button aria-current={main === "clean" ? "page" : undefined} onClick={() => onMain("clean")} title={junk ? `Cleanup: ${junk} to clean` : "Cleanup"} aria-label={junk ? `Cleanup, ${junk} to clean` : "Cleanup"}>
         <IconClean />
@@ -37,6 +44,14 @@ export function Rail({ view, onView, main, onMain, pending, junk, shipFails, onS
         {!!shipFails && (
           <span className="count" style={{ color: "var(--fail)" }}>
             {shipFails}
+          </span>
+        )}
+      </button>
+      <button aria-current={main === "recap" ? "page" : undefined} onClick={() => onMain("recap")} title={recapDue ? "Recap: your last session is ready" : "Recap"} aria-label={recapDue ? "Recap, ready" : "Recap"}>
+        <IconRecap />
+        {recapDue && (
+          <span className="count" style={{ color: "var(--mine)" }}>
+            1
           </span>
         )}
       </button>
@@ -72,6 +87,8 @@ interface TopProps {
   running: boolean;
   theme: "paper" | "ink";
   onTheme: () => void;
+  /** The sprint pill and its panel. */
+  sprint?: React.ReactNode;
 }
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
@@ -102,6 +119,7 @@ export function TopBar(p: TopProps) {
           </button>
         ))}
       </div>
+      {p.sprint}
       <select aria-label="Agent" value={p.agent} disabled={p.running} onChange={(e) => p.onAgent(e.target.value)}>
         {p.agents.map((a) => (
           <option key={a.id} value={a.id} disabled={!a.available}>

@@ -100,4 +100,32 @@ describe("wb CLI", () => {
     expect(wb(["design", "-C", dir]).stdout).toContain("No design problems found.");
     expect(wb(["theme", "list"]).stdout).toMatch(/drafting[\s\S]*ledger[\s\S]*signal/);
   });
+
+  it("runs the Idea Room without a key, starts a project from the brief, then sprints, recaps and picks a host", () => {
+    const parent = mkdtempSync(path.join(tmpdir(), "wb-idea-"));
+    const dir = path.join(parent, "hostel-split");
+    const idea = wb(["idea", "Expense splitter for hostel rooms", "--no-ai", "--hours", "5", "--skills", "Python", "--stack", "py", "--pick", "a", "--new", dir]);
+    expect(idea.status).toBe(0);
+    expect(idea.stdout).toContain("# Expense splitter for hostel rooms");
+    expect(idea.stdout).toContain("Python, FastAPI, deployed on Render.");
+    expect(existsSync(path.join(dir, "BRIEF.md"))).toBe(true);
+    expect(wb(["idea", "x", "--no-ai", "--hours", "1", "--stack", "js"]).stdout).toContain("No pick, no brief");
+
+    expect(wb(["sprint", "start", "--until", "3h", "-C", dir]).stdout).toMatch(/Sprint on until .*Questions off, keep-warm on/);
+    const status = wb(["sprint", "-C", dir]).stdout;
+    expect(status).toMatch(/Sprint 2 h 5\d min left|Sprint 3 h 00 min left/);
+    expect(status).toContain("keep  Scaffold the app");
+
+    expect(wb(["host", "-C", dir]).stdout).toContain("Render");
+    expect(wb(["host", "vercel", "-C", dir]).stdout).toContain("deploys to Vercel");
+
+    writeFileSync(path.join(dir, "main.py"), "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/health')\ndef health():\n    return {'ok': True}\n");
+    execFileSync("git", ["add", "main.py"], { cwd: dir });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "Add health"], { cwd: dir });
+    const recap = wb(["recap", "--since", "HEAD~1", "--save", "-C", dir]);
+    expect(recap.status).toBe(0);
+    expect(recap.stdout).toContain("+ api       GET /health");
+    expect(recap.stdout).toContain("Questions are off");
+    expect(recap.stdout).toContain("Added to NOTES.md");
+  });
 });

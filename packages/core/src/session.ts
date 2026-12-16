@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type { AgentAdapter, AgentEvent } from "./agents/types.ts";
 import { Gate, type GateEvent } from "./gate.ts";
+import { head } from "./git.ts";
+import { Ledger, workbenchDir } from "./ledger.ts";
 import { OwnerStore } from "./owners.ts";
 import { evaluate } from "./policy.ts";
 import type { SecretVault } from "./secrets.ts";
@@ -51,6 +55,8 @@ export interface SessionRecord {
   checkpoints: { sha: string; files: string[] }[];
   /** Pair-mode answers, kept for the Recap. */
   answers: { cardId: string; question: string; answer: string }[];
+  /** HEAD when the session started, so the Recap can show what changed since. */
+  startSha?: string;
 }
 
 export interface SessionOptions {
@@ -63,6 +69,10 @@ export interface SessionOptions {
   model?: string;
   owners?: OwnerStore;
   signal?: AbortSignal;
+  /** Pair-mode questions: off in Sprint mode, or when the developer turned them off. Default on. */
+  questions?: boolean;
+  /** Concepts the developer has already shown they understand: their key-step questions are skipped. */
+  ledger?: Ledger;
 }
 
 export class Session {
@@ -113,9 +123,9 @@ export class Session {
       policy: (c) => this.policy(c),
       decorate: (card) => {
         card.owned = card.files.some((f) => this.owners.isMine(f));
-        if (mode === "pair") {
+        if (mode === "pair" && this.opts.questions !== false) {
           const k = keyStepOf(card.files);
-          if (k) Object.assign(card, k);
+          if (k && !this.opts.ledger?.mastered(k.keyStep)) Object.assign(card, k);
         }
       },
       autoAccept: (card) => mode === "pilot" && card.risk === "low" && !card.owned && isWrite(card.tool),
@@ -128,6 +138,7 @@ export class Session {
       },
     });
 
+    this.record.startSha = await head(this.opts.root).catch(() => undefined);
     yield { type: "started", sessionId: this.record.id, agent: this.opts.agent.id, mode, task: this.task };
     for await (const e of this.opts.agent.run(this.task, {
       root: this.opts.root,
@@ -146,6 +157,7 @@ export class Session {
         this.record.ok = e.ok;
         this.record.summary = e.summary;
         if (e.costUsd !== undefined) this.record.costUsd = e.costUsd;
+        saveSessionRecord(this.opts.root, this.record);
       }
       yield e;
     }
@@ -197,4 +209,25 @@ export class PendingApprover implements Approver {
   rejectAll(note: string): void {
     for (const id of [...this.waiting.keys()]) this.answer(id, { kind: "reject", note });
   }
+}
+
+/** Finished sessions, newest first, for the Recap. Kept inside .git. */
+export function saveSessionRecord(root: string, record: SessionRecord): void {
+  const dir = path.join(workbenchDir(root), "sessions");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, `${record.id}.json`), JSON.stringify(record, null, 2) + "\n");
+}
+
+export function listSessionRecords(root: string, limit = 20): SessionRecord[] {
+  const dir = path.join(workbenchDir(root), "sessions");
+  if (!existsSync(dir)) return [];
+  const out: SessionRecord[] = [];
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    try {
+      out.push(JSON.parse(readFileSync(path.join(dir, f), "utf8")) as SessionRecord);
+    } catch {
+      /* a broken record is skipped */
+    }
+  }
+  return out.sort((a, b) => (b.endedAt ?? b.startedAt).localeCompare(a.endedAt ?? a.startedAt)).slice(0, limit);
 }

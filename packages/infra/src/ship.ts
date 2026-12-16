@@ -101,7 +101,7 @@ export async function shipCheck(infra: Infra, opts: ShipOptions = {}): Promise<S
     needed.length === 0
       ? { id: "env", title: "Env vars set everywhere", status: "pass", detail: "The code reads no env vars." }
       : missingHost.length
-        ? { id: "env", title: "Env vars set everywhere", status: "fail", detail: `Missing on the host: ${missingHost.join(", ")}. The live app will fail where it reads them.`, fix: "Accept “Set env vars on Vercel” under Next steps on the Ship screen (or `wb provision`)." }
+        ? { id: "env", title: "Env vars set everywhere", status: "fail", detail: `Missing on the host: ${missingHost.join(", ")}. The live app will fail where it reads them.`, fix: `Accept “Set env vars on ${status.host === "vercel" ? "Vercel" : "Render"}” under Next steps on the Ship screen (or \`wb provision\`).` }
         : missingLocal.length
           ? { id: "env", title: "Env vars set everywhere", status: "warn", detail: `Not set in ${status.envFile}: ${missingLocal.join(", ")}.`, fix: `Add them to ${status.envFile}, or provision them under Next steps on the Ship screen (or wb provision).` }
           : { id: "env", title: "Env vars set everywhere", status: needed.some((e) => e.host === null) ? "warn" : "pass", detail: needed.some((e) => e.host === null) ? `All ${needed.length} set locally; no host to check yet.` : `All ${needed.length} set locally and on the host.` },

@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ClaudeSdkAdapter, type QueryFn } from "../src/agents/claude-sdk.ts";
 import { OwnerStore } from "../src/owners.ts";
-import { keyStepOf, PendingApprover, Session, type SessionEvent } from "../src/session.ts";
+import { Ledger } from "../src/ledger.ts";
+import { keyStepOf, listSessionRecords, PendingApprover, Session, type SessionEvent } from "../src/session.ts";
 import type { CardAnswer } from "../src/types.ts";
 import { ScriptedApprover, tempRepo } from "./helpers.ts";
 
@@ -64,6 +65,25 @@ describe("session modes", () => {
     expect(card.question).toBeTruthy();
     s.answerQuestion(card.id, "users and their docs");
     expect(s.record.answers).toEqual([{ cardId: card.id, question: card.question, answer: "users and their docs" }]);
+    // The finished session is kept for the Recap, with where it started.
+    const saved = listSessionRecords(root);
+    expect(saved[0]).toMatchObject({ id: s.record.id, task: "schema", ok: true });
+    expect(saved[0]!.startSha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("skips key-step questions you already know, and all of them when questions are off", async () => {
+    const root = tempRepo({ "README.md": "x" });
+    const ledger = new Ledger(root);
+    ledger.record("data model", "correct");
+    expect(ledger.mastered("Data Model")).toBe(false);
+    ledger.record("data model", "correct");
+    expect(ledger.mastered("Data Model")).toBe(true);
+    for (const opts of [{ ledger }, { questions: false }]) {
+      const approver = new ScriptedApprover();
+      const s = new Session("schema", { root, mode: "pair", approver, ...opts, agent: new ClaudeSdkAdapter({ queryFn: writer(root, { "schema.ts": `t${Math.random()}\n` }, { denials: [] }) }) });
+      await drain(s);
+      expect(approver.seen[0]!.question).toBeUndefined();
+    }
   });
 
   it("\"I'll write it\" stops the agent from doing the step and tells it why", async () => {

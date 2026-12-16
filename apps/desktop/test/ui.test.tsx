@@ -115,4 +115,66 @@ describe("workspace (with the preview backend)", () => {
     await screen.findByText("Tests and build pass", {}, { timeout: 6000 });
     expect(screen.getByText("No secrets in git")).toBeTruthy();
   });
+
+  it("goes from ideas to a saved brief and its first step in the Idea Room", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "Idea Room" }));
+    fireEvent.change(await screen.findByLabelText("Idea 1"), { target: { value: "lecture notes Q&A" } });
+    fireEvent.change(screen.getByLabelText("Idea 2"), { target: { value: "mess menu bot" } });
+    fireEvent.click(screen.getByText("Compare"));
+    await screen.findByText("Hostel mess menu bot", {}, { timeout: 3000 });
+    // Scores are yours to change.
+    fireEvent.click(screen.getByLabelText("Hostel mess menu bot effort 1"));
+    await screen.findByText("scored by you");
+    fireEvent.click(screen.getAllByText("Pick this")[0]!);
+    await screen.findByText("Kill questions", {}, { timeout: 3000 });
+    expect(screen.getByDisplayValue("Lecture notes Q&A")).toBeTruthy();
+    fireEvent.click(screen.getByText("Save BRIEF.md"));
+    await screen.findByText("Start: Upload page and PDF text extraction", {}, { timeout: 3000 });
+  });
+
+  it("answers Recap questions from the keyboard and saves notes only after", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByRole("button", { name: /^Recap/ }));
+    await screen.findByText(/Why does POST \/ask check/, {}, { timeout: 3000 });
+    expect((screen.getByText("Save to NOTES.md").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s" }));
+    });
+    await screen.findByText(/✓ Right\./);
+    expect(screen.getByText(/✗ Not quite\./)).toBeTruthy();
+    expect(screen.getByText(/Skipped\./)).toBeTruthy();
+    const save = screen.getByText("Save to NOTES.md").closest("button") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await screen.findByText("Saved to NOTES.md");
+  });
+
+  it("starts a sprint with a timer in the top bar, and switches the host on the Ship screen", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByText("Sprint"));
+    fireEvent.click(await screen.findByText("Start sprint"));
+    expect(await screen.findByRole("button", { name: /^Sprint: \d+h \d+m left/ })).toBeTruthy();
+    fireEvent.click(screen.getByText("End sprint"));
+    await screen.findByText("Sprint");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Ship/ }));
+    // The earlier test linked a Vercel project, so the host is fixed until it is deleted there.
+    const renderHost = (await screen.findByRole("radio", { name: "Render" })) as HTMLButtonElement;
+    expect(renderHost.disabled).toBe(true);
+    expect(screen.getByText(/Deploys to Vercel/)).toBeTruthy();
+  });
 });
+

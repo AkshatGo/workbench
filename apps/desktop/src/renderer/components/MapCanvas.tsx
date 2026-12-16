@@ -85,7 +85,7 @@ export function MapCanvas({ map, touched, owners, selected, onSelect }: Props) {
             {layout.boxes.map(({ box, x, y }) => {
               const mine = isMine(owners, box.file);
               const t = touched.has(box.id);
-              const cls = `box${t ? " touched" : ""}${selected === box.id ? " selected" : ""}`;
+              const cls = `box${box.planned ? " planned" : ""}${t ? " touched" : ""}${selected === box.id ? " selected" : ""}`;
               return (
                 <g
                   key={box.id}
@@ -93,7 +93,7 @@ export function MapCanvas({ map, touched, owners, selected, onSelect }: Props) {
                   transform={`translate(${x},${y})`}
                   tabIndex={0}
                   role="button"
-                  aria-label={`${box.label}: ${box.detail}${mine ? ", yours" : ""}${t ? ", touched by the current step" : ""}`}
+                  aria-label={`${box.label}: ${box.detail}${box.planned ? ", planned, not built yet" : ""}${mine ? ", yours" : ""}${t ? ", touched by the current step" : ""}`}
                   onClick={(ev) => {
                     ev.stopPropagation();
                     onSelect(box.id);
@@ -117,6 +117,14 @@ export function MapCanvas({ map, touched, owners, selected, onSelect }: Props) {
                       <rect width={34} height={14} />
                       <text x={6} y={10}>
                         MINE
+                      </text>
+                    </g>
+                  )}
+                  {box.planned && !t && (
+                    <g className="plan-tag" transform={`translate(${BOX_W - 50},-8)`}>
+                      <rect width={46} height={14} />
+                      <text x={5} y={10}>
+                        PLANNED
                       </text>
                     </g>
                   )}

@@ -4,6 +4,8 @@ export { projectContext, InfraState, slug, type ProjectContext } from "./project
 export { PROVIDERS, providerById, type Provider, type RunContext } from "./providers/index.ts";
 export { NEON_FREE, NEON_DEFAULT_REGION } from "./providers/neon.ts";
 export { VERCEL_HOBBY } from "./providers/vercel.ts";
+export { RENDER_FREE, RENDER_REGIONS, commandsFor } from "./providers/render.ts";
+export { HOSTS, chooseHost, type DeployStatus, type Host } from "./providers/index.ts";
 export { pushWithToken } from "./providers/github.ts";
 export { client } from "./http.ts";
 export { parseEnv, readLocalEnv, writeLocalEnv, addToExample, ensureIgnored, localEnvFile } from "./env.ts";

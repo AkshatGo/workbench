@@ -61,9 +61,24 @@ describe("Build Map: Express and Flask", async () => {
     expect(labels(m, "api")).toEqual(["GET /api/users", "GET /health", "POST /api/users/:id/charge"]);
     expect(edge(m, "GET /health", "Stripe")).toBe(false);
   });
+  it("shows res.render routes as pages, static folders, and Mongoose models", async () => {
+    const m = await buildMap(fx("express-api"));
+    expect(labels(m, "pages")).toEqual(["/", "public/"]);
+    expect(m.boxes.find((b) => b.id === "page:/")!.detail).toBe("Express page renders home");
+    expect(m.boxes.find((b) => b.id === "table:User")!.detail).toBe("Collection (Mongoose model User)");
+    expect(edge(m, "/", "User")).toBe(true);
+  });
   it("reads Flask routes, methods and blueprint prefixes", async () => {
     const m = await buildMap(fx("flask-app"));
-    expect(labels(m, "api")).toEqual(["GET /", "GET,POST /api/items"]);
+    // register_blueprint(url_prefix=) replaces the Blueprint's own url_prefix, as in Flask.
+    expect(labels(m, "api")).toEqual(["GET /health", "GET,POST /api"]);
+  });
+  it("shows render_template views as pages and Flask-SQLAlchemy models as tables", async () => {
+    const m = await buildMap(fx("flask-app"));
+    expect(labels(m, "pages")).toEqual(["/", "static/"]);
+    expect(m.boxes.find((b) => b.id === "page:/")!.detail).toBe("Flask page → index() renders index.html");
+    expect(labels(m, "data")).toEqual(["note", "user_profile"]);
+    expect(edge(m, "/", "note")).toBe(true);
   });
 });
 

@@ -37,7 +37,7 @@
 
 ## Infra and Ship
 
-`packages/infra` puts the developer's own cloud accounts behind one `Provider` interface (`verify`, `plans`, `run`, `meter`). Providers today: GitHub (private repo, push), Neon (Postgres), auth (a generated `AUTH_SECRET` or `SECRET_KEY`, plus manual OAuth keys) and Vercel (project, env sync, deployments).
+`packages/infra` puts the developer's own cloud accounts behind one `Provider` interface (`verify`, `plans`, `run`, `meter`). Providers today: GitHub (private repo, push), Neon (Postgres), auth (a generated `AUTH_SECRET` or `SECRET_KEY`, plus manual OAuth keys), Vercel (project, env sync, deployments) and Render (free web service, env vars set one key at a time, deploys). Vercel and Render both implement `Host`; `chooseHost` keeps a linked host, else the developer's choice (`wb host`), else Vercel for Next.js and Render for long-running Express, Flask and FastAPI servers.
 
 1. **Tokens** are verified against the provider, then stored in the OS keychain as `token:<provider>`. HTTP errors are redacted (the token is replaced with `[token]`) and carry a plain hint for 401, 403, 402 and 429.
 2. **Plans, not actions.** `Infra.plans()` reads the project (language, framework, data layer, what env is already set, what exists in `.git/workbench/infra.json`) and proposes only what is missing. Each plan becomes a step card through the same gate: the policy returns `ask`/high risk for every `Provision` and `Deploy`, in every mode. The card's preview lists what is created, the env names it sets, the cost and the undo; the developer may edit the name and region only. Plans are recomputed after each step.
@@ -46,11 +46,19 @@
 5. **Ship check** runs secrets, pushed, env, env-example, install, leftovers, design, free-tier and the project's own checks (shared with Cleanup's quarantine). **Deploy** runs it, shows a high-risk card, pushes, creates a Vercel production deployment from the Git source and polls it to `READY` or `ERROR`.
 6. **Design lint and themes.** Rules for the default generated look; themes are plain data (`@workbench/infra/themes`, safe for the renderer) rendered to CSS variables for light and dark, with Tailwind v4 `@theme` mapping.
 
+## Coach: Idea Room, Recap, Sprint mode
+
+`packages/coach` holds the loop around the code. Model calls go through one `Model` interface (`anthropicModel` uses `@anthropic-ai/sdk` structured outputs with a zod schema and server-side refusal fallback; tests use `scriptedModel`). Every flow works without a key: the developer scores and writes instead.
+
+1. **Idea Room** state is plain data (`IdeaRoomState`), kept by the desktop app in its data folder and by the CLI in memory. Scores are clamped to 1–5, at most three candidates, and the brief's step budget is 70% of the stated hours. `saveBrief` writes `BRIEF.md` and `.git/workbench/brief.json` through a Write card and a checkpoint. `plannedBoxes` turns the brief into dashed map boxes until real ones with the same lane and label exist.
+2. **Recap** reads the session record (`.git/workbench/sessions/<id>.json`, with its start commit), builds the map at the start commit in a temporary worktree to diff boxes, and asks the model for questions about the redacted diff. Concepts are normalised and kept in `.git/workbench/ledger.json`; two correct answers mark one as known, and known concepts are excluded from the prompt and from Pair questions. The desktop main process keeps the answer key and returns it only with each result.
+3. **Sprint mode** lives in `.git/workbench/sprint.json`. The scope cutter keeps a 30% buffer and drops non-must steps from the end. Keep-warm sends a GET every 10 minutes to the live URL and stops an hour after the deadline.
+
 ## Known gaps, tracked for later stages
 
 * The Claude SDK adapter has been tested against a scripted stand-in for the SDK, not yet against the live API (needs a key). Same for the Claude Code, Codex and Gemini presets.
 * Commands run by the built-in agent are gated but not yet sandboxed at the OS level; the SDK sandbox setting is next.
 * Map edges are file-level: two routes in one file share connections.
 * Cleanup removes a package from the manifest but does not rewrite the lockfile; run your install afterwards. Deleting an unused Python function can leave an import it used unused; the next scan reports it.
-* Providers are tested against a recorded fake of each API, not yet live (no tokens in CI). Render, Supabase and Railway adapters come later.
+* Providers are tested against a recorded fake of each API, not yet live (no tokens in CI). Supabase and Railway adapters come later.
 * An MCP server exposing Workbench (map, gate, step cards) to any MCP-capable agent is planned so agents can ask Workbench directly.

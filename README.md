@@ -4,7 +4,7 @@ A developer workspace where you build with AI and still understand every line th
 
 Workbench sits on top of your own repo and your own accounts. It works with **any coding agent**: its built-in Claude agent, or the CLI you already use (Claude Code, Codex, Gemini CLI, Aider, OpenCode, or your own command). Whatever the agent, every change shows up as a **step card** you accept or reject, every accepted step is a **git checkpoint** you can undo, and secrets never reach a model.
 
-> Status: **Stage 2 (Cleanup)** of the [plan](https://claude.ai/artifact/6sRX4srBsrK2ESDEGVHbya): the `wb` CLI and the desktop app both work, and both can clean a messy repo safely.
+> Status: **Stage 4 (Idea Room, Recap, Sprint mode)** of the [plan](https://claude.ai/artifact/6sRX4srBsrK2ESDEGVHbya): the `wb` CLI and the desktop app cover the whole loop, from "I don't know what to build" to a deployed first slice and a recap of what you learned.
 
 ![Workbench workspace: the Build Map in the middle, the agent's next step as a card on the right](docs/screenshots/workspace-paper.png)
 
@@ -17,9 +17,12 @@ Workbench sits on top of your own repo and your own accounts. It works with **an
 | Git checkpoints | Each accepted step is a commit with a `Workbench-Step` trailer. `wb undo` adds a revert commit; history is never rewritten. |
 | Agent adapters | `claude-sdk` gates every tool call in process. Agent CLIs run in a throwaway git worktree (your gitignored `.env` is not in it), and their diff comes back file by file. Claude Code and Gemini CLI also call `wb hook` before each tool. |
 | Cleanup | Finds junk in JS/TS and Python projects: unused files, exports, code and packages, missing packages, copy-pasted blocks, debug prints, commented-out code, unfinished stubs, unused env vars, and **AI leftovers** (files a Workbench agent created that nothing uses, `utils_old.py`-style abandoned attempts). Wraps knip, jscpd, deptry and vulture behind one findings format with evidence and a confidence level. Chosen fixes are applied on a separate branch, your own tests and build run there, and only a green result is merged, as one undoable step. |
-| Ship | Connect GitHub, Neon, Vercel (tokens go to the OS keychain), and Workbench proposes the cloud steps your project needs: a private repo, a Postgres database, an auth secret, a Vercel project with your env synced. Each is a high-risk step card that lists what it creates, the env names it sets, the cost and how to undo it. Values go only to `.env.local` (gitignored, mode 0600) and the host, never onto a card. **Ship check** looks for committed secrets, unpushed work, env missing on the host, a stale `.env.example`, a broken install, debug leftovers, design lint, free-tier usage and your own tests and build. **Deploy** runs the check, then pushes and deploys to Vercel production after one card. |
+| Ship | Connect GitHub, Neon, Vercel or Render (tokens go to the OS keychain), and Workbench proposes the cloud steps your project needs: a private repo, a Postgres database, an auth secret, a Vercel project or a Render web service (with build and start commands worked out for Next.js, Express, Flask or FastAPI) with your env synced. Each is a high-risk step card that lists what it creates, the env names it sets, the cost and how to undo it. Values go only to `.env.local` (gitignored, mode 0600) and the host, never onto a card. **Ship check** looks for committed secrets, unpushed work, env missing on the host, a stale `.env.example`, a broken install, debug leftovers, design lint, free-tier usage and your own tests and build. **Deploy** runs the check, then pushes and deploys to the host after one card. |
 | Design lint | Flags the generated-app look: indigo-to-purple gradients, the default Tailwind indigo palette, Inter-only type, placeholder copy, emoji headings, hidden focus rings, missing alt text, low contrast and too many colours. Three starter themes (Drafting, Ledger, Signal) with light and dark tokens, applied as one undoable step. |
-| Build Map | tree-sitter maps of Next.js (app and pages router), Express, FastAPI and Flask: pages, API routes with methods and prefixes, Drizzle/SQLAlchemy/SQLModel/Prisma tables, LLM providers, services and deploy targets, with the edges between them. Unknown projects get an honest folder-level map marked `partial`. |
+| Build Map | tree-sitter maps of Next.js (app and pages router), Express, FastAPI and Flask: pages (including server-rendered templates and static folders), API routes with methods and prefixes (blueprints, `add_url_rule`, routers), Drizzle/Prisma/SQLAlchemy/Flask-SQLAlchemy/SQLModel tables and Mongoose/Sequelize models, LLM providers, services and deploy targets, with the edges between them. Boxes the brief plans but the code lacks are drawn dashed. Unknown projects get an honest folder-level map marked `partial`. |
+| Idea Room | A timeboxed 20-minute flow, not a chat: your hours, skills and stack, up to three ideas scored on value and effort (you can change any score, and you pick), then a brief: who it is for, the first slice as timed steps, out of scope and three kill questions. Saved as `BRIEF.md` through a card, or as a new project folder. In an existing repo it asks what to build next from the Build Map. Works without a model too: you score and write it. |
+| Recap | After a session: what changed on the map, the decisions you made, and two or three questions about the code that just landed, with the answer key kept out of the UI until you answer. A concept you answer right twice is never asked again. Notes go to `NOTES.md` as one step. The diff is redacted before it reaches the model. |
+| Sprint mode | A setting for a deadline: a timer, a scope cutter that keeps 30% for deploy and fixes and drops nice-to-haves first, questions off unless you keep them, keep-warm pings so a sleeping free host answers fast for the demo, and a README with the Build Map as its architecture diagram. |
 
 ## Desktop app
 
@@ -35,9 +38,13 @@ npx electron apps/desktop /path/to/your/repo     # or open a repo from the Home 
 * **Timeline**: every finished session is a commit; undo any of them.
 * **Cleanup** (broom icon, with the junk count): findings grouped by kind, each with why Workbench thinks so and what could make it wrong. Safe fixes are pre-selected; code you marked as yours never is. **Keep** tells Workbench a finding is not junk, for good. **Clean on a branch** shows each check as it runs and merges only if they pass. A check that was already failing before the cleanup is reported but does not block it.
 * **Ship** (arrow icon, with a red count when the last check failed): accounts, next cloud steps (**Review N steps** puts them in the step stack), an env table that shows where each key is set but never its value, free-tier meters, the Ship check, Deploy, design lint and starter themes.
+* **Idea Room** (compass icon, or *Start from an idea* on Home): the four phases with a timer; value and effort as dots you can click; an editable brief; *Start: <step>* runs the next first-slice step as a normal session and ticks it off when it lands.
+* **Recap** (loop icon, marked when a session finishes): map changes, commits, your decisions, and questions you answer with 1–3 or skip with S; then *Save to NOTES.md*.
+* **Sprint** (top bar): a timer pill, amber in the last hour; the panel shows the scope cut, keep-warm status and *Write README*.
+* **Ship** also chooses the host (Vercel or Render) until one is linked.
 * **Paper** and **Ink** themes, compact or comfortable density, your Anthropic key encrypted by the OS keychain (Electron `safeStorage`), and a per-session budget.
 
-Preview the UI in a browser with sample data: `npm run dev:web -w @workbench/desktop`, then open `http://localhost:5173/#open,run` (or `#open,clean` for Cleanup, `#open,ship` for Ship).
+Preview the UI in a browser with sample data: `npm run dev:web -w @workbench/desktop`, then open `http://localhost:5173/#open,run` (or `#open,clean` for Cleanup, `#open,ship` for Ship, `#idea` and `#open,brief` for the Idea Room, `#open,recap`, `#open,sprint,sprintpanel,planned` for Sprint mode).
 
 ![Cleanup: findings with evidence, safe fixes pre-selected, checks run on a branch before merging](docs/screenshots/cleanup-paper.png)
 
@@ -69,9 +76,18 @@ wb connect neon                   # paste a token (hidden); stored in the OS key
 wb provision                      # each cloud step as a card: accept, edit name/region, reject
 wb meter                          # free-tier usage for Neon and Vercel
 wb ship [--quick]                 # Ship check: secrets, env, install, leftovers, design, tests, build
-wb deploy                         # Ship check, then push and deploy to Vercel production
+wb host render                    # deploy to Render instead of Vercel (before one is linked)
+wb deploy                         # Ship check, then push and deploy to the host
 wb design [--json]                # design lint
 wb theme list && wb theme apply drafting
+
+wb idea "clinic queue" "recipe scaler" --hours 6    # Idea Room: compare, pick, brief
+wb idea --new ~/code/clinic-queue                   # start a new project from the brief
+wb run --mode pair "add the queue table"            # Pair asks a quick question on key steps
+wb recap                          # what changed, 2-3 questions, notes in NOTES.md
+wb sprint start --until 18:00     # timer, scope cut, questions off, keep-warm
+wb sprint cut                     # move nice-to-haves out of the first slice
+wb readme                         # README.md with the Build Map as a Mermaid diagram
 ```
 
 Python analyzers run through [uv](https://docs.astral.sh/uv/) (`uvx deptry`, `uvx vulture`, pinned), so nothing is installed into your environment. Without uv, Workbench falls back to `python -m` and tells you which tool it skipped.
@@ -87,7 +103,8 @@ Add your own agent in `~/.workbench/config.json`:
 ```
 packages/core   gate, policy, secrets, git checkpoints, keychain, agent adapters
 packages/map    Build Map (tree-sitter, JS/TS and Python)
-packages/infra  providers (GitHub, Neon, auth, Vercel), env wiring, Ship check, deploy, design lint, themes
+packages/infra  providers (GitHub, Neon, auth, Vercel, Render), host choice, env wiring, Ship check, deploy, design lint, themes
+packages/coach  Idea Room, Recap and concept ledger, Sprint mode (model calls through the Anthropic SDK)
 packages/cleanup  junk scan (knip, jscpd, deptry, vulture + Workbench checks), fixes, quarantine
 apps/cli        the `wb` command
 apps/desktop    Electron app: main process (service.ts holds all logic), preload bridge, React UI

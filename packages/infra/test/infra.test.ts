@@ -54,6 +54,18 @@ function fakeCloud(bareRepo: string) {
     if (route === "GET api.vercel.com/v7/deployments") return json(200, { deployments: [{}, {}], pagination: {} });
     if (route === "POST api.vercel.com/v13/deployments") return json(200, { id: "dpl_1", url: "app-abc.vercel.app", readyState: "QUEUED" });
     if (route === "GET api.vercel.com/v13/deployments/dpl_1") return json(200, { id: "dpl_1", url: "app-abc.vercel.app", readyState: ++polls < 2 ? "BUILDING" : "READY" });
+    if (route === "GET api.render.com/v1/owners") return json(200, [{ owner: { id: "tea-1", name: "dev", email: "dev@example.com", type: "user" }, cursor: "c" }]);
+    if (route === "POST api.render.com/v1/services") {
+      for (const v of body.envVars) hostEnv.push(v.key);
+      return json(201, { service: { id: "srv-1", name: body.name, dashboardUrl: "https://dashboard.render.com/web/srv-1", serviceDetails: { url: `https://${body.name}.onrender.com` } }, deployId: "dep-0" });
+    }
+    if (route === "GET api.render.com/v1/services/srv-1/env-vars") return json(200, hostEnv.map((key) => ({ envVar: { key, value: "x" }, cursor: key })));
+    if (method === "PUT" && u.host === "api.render.com" && u.pathname.startsWith("/v1/services/srv-1/env-vars/")) {
+      hostEnv.push(decodeURIComponent(u.pathname.split("/").pop()!));
+      return json(200, { key: u.pathname.split("/").pop(), value: body.value });
+    }
+    if (route === "POST api.render.com/v1/services/srv-1/deploys") return json(201, { id: "dep-1", status: "created" });
+    if (route === "GET api.render.com/v1/services/srv-1/deploys/dep-1") return json(200, { id: "dep-1", status: ++polls < 2 ? "build_in_progress" : "live" });
     return json(404, { message: `no route ${route}` });
   };
   return { fetch, calls, hostEnv };
@@ -208,6 +220,47 @@ describe("ship check and deploy", () => {
     await infra.provision();
     expect(await deploy(infra, { approver, report: await shipCheck(infra, { quick: true }) })).toMatchObject({ ok: false, message: "Not deployed." });
     expect(cloud.calls.some((c) => c.url.includes("/v13/deployments"))).toBe(false);
+  });
+});
+
+describe("Render", () => {
+  it("hosts a Flask app on Render: one service card with build and start commands, env sent with it, then deploys", async () => {
+    const skipDb = new Answers((c) => (c.title.includes("Neon") ? { kind: "reject" } : { kind: "accept" }));
+    const { dir, infra, approver, cloud } = await setup("flask-app", { "requirements.txt": "flask\nflask-sqlalchemy\n", "app.py": readFileSync(path.join(FIXTURES, "flask-app/app.py"), "utf8") + '\nimport os\nKEY = os.environ["OPENAI_API_KEY"]\n' }, skipDb);
+    writeFileSync(path.join(dir, ".env"), "OPENAI_API_KEY=sk-local-value\n");
+    for (const id of ["github", "render"] as const) await infra.connect(id, `tok-${id}`);
+    const status = await infra.status();
+    expect(status.host).toBe("render");
+    // Flask-SQLAlchemy means a database step too; this developer skips it.
+    expect(status.plans.map((p) => p.id)).toEqual(["github:create-repo", "neon:create-database"]);
+    const results = await infra.provision();
+    expect(results.map((r) => [r.plan.id, r.ok])).toEqual([["github:create-repo", true], ["neon:create-database", false], ["render:create-service", true]]);
+    const card = approver.seen.find((c) => c.title.startsWith("Create Render"))!;
+    expect(card).toMatchObject({ tool: "Provision", risk: "high" });
+    expect(card.preview).toContain("gunicorn app:app");
+    expect(card.preview).toContain("gunicorn"); // not in requirements.txt: the card says to add it
+    expect(JSON.stringify(approver.seen)).not.toContain("sk-local-value");
+    const create = cloud.calls.find((c) => c.url.endsWith("/v1/services") && c.method === "POST")!.body as Record<string, any>;
+    expect(create.repo).toBe("https://github.com/dev/next-rag"); // the fake GitHub's remote
+    expect(create).toMatchObject({ type: "web_service", ownerId: "tea-1", branch: "main", serviceDetails: { runtime: "python", plan: "free", region: "singapore", envSpecificDetails: { buildCommand: "pip install -r requirements.txt", startCommand: "gunicorn app:app" } } });
+    expect(create.envVars).toEqual([{ key: "OPENAI_API_KEY", value: "sk-local-value" }]);
+    expect((await infra.status()).env.find((e) => e.key === "OPENAI_API_KEY")).toMatchObject({ local: true, host: true });
+
+    const states: string[] = [];
+    const r = await deploy(infra, { approver, report: await shipCheck(infra, { quick: true }), pollMs: 1, onEvent: (e) => e.type === "state" && states.push(e.status.state) });
+    expect(r).toMatchObject({ ok: true, url: `https://${create.name}.onrender.com` });
+    expect(states).toEqual(["QUEUED", "BUILDING", "READY"]);
+  });
+
+  it("lets the developer pick the host before one is linked, and refuses to move a linked app", async () => {
+    const { infra } = await setup("next-rag", { "package.json": JSON.stringify({ name: "next-rag", scripts: { build: "next build", start: "next start" }, dependencies: { next: "16.0.0" } }) });
+    expect((await infra.status()).host).toBe("vercel");
+    await infra.setHost("render");
+    expect((await infra.status())).toMatchObject({ host: "render", hostChosen: true });
+    await infra.connect("github", "tok-github");
+    await infra.connect("render", "tok-render");
+    await infra.provision();
+    await expect(infra.setHost("vercel")).rejects.toThrow(/already deploys to Render/);
   });
 });
 

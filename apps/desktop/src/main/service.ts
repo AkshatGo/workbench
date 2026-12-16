@@ -9,6 +9,7 @@ import {
   agentRegistry,
   git,
   isRepo,
+  Ledger,
   isSecretFile,
   listCheckpoints,
   OwnerStore,
@@ -26,9 +27,49 @@ import {
 import { buildMap, type BuildMap } from "@workbench/map";
 import { IgnoreStore, quarantine, scan, type QuarantineResult, type ScanResult } from "@workbench/cleanup";
 import { applyTheme, deploy, designLint, Infra, providerById, shipCheck, type DeployResult, type Fetch, type InfraStatus, type ProviderId, type ShipReport } from "@workbench/infra";
-import { DEFAULT_SETTINGS, type AgentStatus, type FileView, type ProjectInfo, type Settings, type StartSession, type TimelineItem, type UiEvent } from "../shared/api.ts";
+import {
+  activeSprint,
+  anthropicModel,
+  answerRecap,
+  applyCut,
+  compareIdeas,
+  createProject,
+  draftBrief,
+  gatherRecap,
+  KeepWarm,
+  loadBrief,
+  markStepDone,
+  minutesUntil,
+  newRoom,
+  notesSection,
+  pick,
+  plannedBoxes,
+  readmeFor,
+  rescore,
+  saveBrief,
+  saveNotes,
+  scopeCut,
+  startSprint,
+  stopSprint,
+  storeBrief,
+  timerText,
+  updateSprint,
+  writeReadme,
+  type AnswerResult,
+  type Brief,
+  type IdeaRoomState,
+  type Model,
+  type Profile,
+  type Recap,
+  type RecapAnswer,
+  type RepoSummary,
+  type WarmPing,
+} from "@workbench/coach";
+import { DEFAULT_SETTINGS, type AgentStatus, type FileView, type ProjectInfo, type Settings, type SprintStatus, type StartSession, type TimelineItem, type UiEvent } from "../shared/api.ts";
 
 const MAX_VIEW_BYTES = 512 * 1024;
+
+type Warm = { url: string; kw: KeepWarm; last?: WarmPing };
 
 export interface ServiceDeps {
   /** Where settings live (Electron userData). */
@@ -40,6 +81,10 @@ export interface ServiceDeps {
   hookCommand?: string;
   /** Override network calls to providers (tests). */
   fetch?: Fetch;
+  /** Override the model the Idea Room and Recap use (tests). */
+  model?: (apiKey: string | undefined) => Model | null;
+  /** Override keep-warm pings (tests). */
+  warmFetch?: (url: string, init?: { method?: string; signal?: AbortSignal }) => Promise<{ status: number }>;
 }
 
 export class WorkbenchService {
@@ -54,6 +99,9 @@ export class WorkbenchService {
   private ownApprover = new PendingApprover((card) => this.deps.emit({ type: "card", card }));
   private infraBusy = false;
   private lastShip: { head: string; report: ShipReport } | null = null;
+  private room: IdeaRoomState | null = null;
+  private lastRecap: { recap: Recap; results: AnswerResult[] } | null = null;
+  private warm: Warm | null = null;
 
   constructor(private deps: ServiceDeps) {}
 
@@ -85,6 +133,9 @@ export class WorkbenchService {
     this.root = await repoRoot(dir);
     this.mapCache = null;
     this.scanCache = null;
+    this.lastRecap = null;
+    this.lastShip = null;
+    void this.syncWarm();
     const s = await this.settings();
     await this.saveSettings({ recent: [this.root, ...s.recent.filter((r) => r !== this.root)].slice(0, 8) });
     return this.project() as Promise<ProjectInfo>;
@@ -104,7 +155,12 @@ export class WorkbenchService {
 
   async map(fresh = false): Promise<BuildMap> {
     const root = this.requireRoot();
-    if (!this.mapCache || fresh) this.mapCache = await buildMap(root);
+    if (!this.mapCache || fresh) {
+      const m = await buildMap(root);
+      // What the brief plans but the code does not have yet, drawn dashed.
+      const brief = loadBrief(root);
+      this.mapCache = brief ? { ...m, boxes: [...m.boxes, ...plannedBoxes(brief, m)] } : m;
+    }
     return this.mapCache;
   }
 
@@ -160,12 +216,20 @@ export class WorkbenchService {
     this.approver = new PendingApprover((card) => this.deps.emit({ type: "card", card }));
     const mode = s.mode === "pilot" || s.mode === "learn" ? s.mode : "pair";
     const budget = Number.isFinite(s.budgetUsd) && s.budgetUsd > 0 ? Math.min(s.budgetUsd, 100) : 2;
-    this.session = new Session(s.task.trim(), { root, agent, mode, approver: this.approver, vault, budgetUsd: budget, owners: new OwnerStore(root), signal: this.abort.signal });
+    const settings = await this.settings();
+    const sprint = activeSprint(root);
+    const questions = sprint ? sprint.questions : settings.questions;
+    this.session = new Session(s.task.trim(), { root, agent, mode, approver: this.approver, vault, budgetUsd: budget, owners: new OwnerStore(root), signal: this.abort.signal, ledger: new Ledger(root), questions });
     const session = this.session;
+    const step = typeof s.step === "string" ? s.step : null;
 
     void (async () => {
       try {
-        for await (const e of session.run()) this.deps.emit(e as UiEvent);
+        for await (const e of session.run()) {
+          // A first-slice step that ended well, with work committed, is ticked off in the brief.
+          if (e.type === "done" && e.ok && step && session.record.checkpoints.length) markStepDone(root, step);
+          this.deps.emit(e as UiEvent);
+        }
       } catch (err) {
         this.deps.emit({ type: "error", message: err instanceof Error ? err.message : String(err) });
       } finally {
@@ -355,8 +419,230 @@ export class WorkbenchService {
           if (e.type === "state") this.deps.emit({ type: "deploy", state: e.status.state, url: e.status.url });
           if (e.type === "done") this.deps.emit({ type: "deploy", state: e.result.ok ? "READY" : "STOPPED", url: e.result.url, message: e.result.message });
         },
-      }),
+      }).then((r) => (void this.syncWarm(), r)),
     );
+  }
+
+  async setHost(host: "vercel" | "render"): Promise<InfraStatus> {
+    if (host !== "vercel" && host !== "render") throw new Error("Unknown host.");
+    await this.infra().setHost(host);
+    return this.infraStatus();
+  }
+
+  // ---------- Idea Room ----------
+  private async model(): Promise<Model | null> {
+    const key = await this.apiKey();
+    if (this.deps.model) return this.deps.model(key);
+    return key ? anthropicModel(key) : null;
+  }
+
+  private get roomFile() {
+    return path.join(this.deps.dataDir, "idea.json");
+  }
+
+  private async keepRoom(room: IdeaRoomState | null): Promise<IdeaRoomState | null> {
+    this.room = room;
+    await mkdir(this.deps.dataDir, { recursive: true });
+    await writeFile(this.roomFile, JSON.stringify(room));
+    return room;
+  }
+
+  async idea(): Promise<IdeaRoomState | null> {
+    if (!this.room) {
+      try {
+        this.room = JSON.parse(await readFile(this.roomFile, "utf8")) as IdeaRoomState | null;
+      } catch {
+        this.room = null;
+      }
+    }
+    return this.room;
+  }
+
+  private async repoSummary(): Promise<RepoSummary | undefined> {
+    if (!this.root) return undefined;
+    return { name: path.basename(this.root), map: await this.map(), brief: loadBrief(this.root), recent: (await listCheckpoints(this.root, 10)).map((c) => c.title) };
+  }
+
+  async ideaCompare(input: { profile: Profile; ideas: string[]; existing: boolean }): Promise<IdeaRoomState> {
+    const ideas = Array.isArray(input?.ideas) ? input.ideas.filter((x) => typeof x === "string").map((x) => x.slice(0, 1000)) : [];
+    const p = input?.profile ?? ({} as Profile);
+    const profile: Profile = { hours: Number(p.hours), skills: typeof p.skills === "string" ? p.skills : "", stack: p.stack, ...(typeof p.deadline === "string" ? { deadline: p.deadline } : {}) };
+    const existing = input?.existing === true && !!this.root;
+    const room = await compareIdeas(newRoom(profile, ideas, existing), await this.model(), existing ? await this.repoSummary() : undefined);
+    return (await this.keepRoom(room))!;
+  }
+
+  private async requireRoom(): Promise<IdeaRoomState> {
+    const r = await this.idea();
+    if (!r) throw new Error("Start the Idea Room first.");
+    return r;
+  }
+
+  async ideaRescore(id: string, sc: { value?: number; effort?: number }): Promise<IdeaRoomState> {
+    const r = rescore(await this.requireRoom(), String(id), { value: Number(sc?.value) || undefined, effort: Number(sc?.effort) || undefined });
+    return (await this.keepRoom(r))!;
+  }
+
+  async ideaPick(id: string): Promise<IdeaRoomState> {
+    const room = await this.requireRoom();
+    const r = await draftBrief(pick(room, String(id)), await this.model(), room.existing ? await this.repoSummary() : undefined);
+    return (await this.keepRoom(r))!;
+  }
+
+  async ideaEditBrief(patch: Partial<Brief>): Promise<IdeaRoomState> {
+    const room = await this.requireRoom();
+    if (!room.brief) throw new Error("Pick an idea first.");
+    return (await this.keepRoom({ ...room, brief: cleanBrief(room.brief, patch) }))!;
+  }
+
+  async ideaSave(): Promise<{ ok: boolean; message: string }> {
+    const room = await this.requireRoom();
+    if (!room.brief) throw new Error("Pick an idea first.");
+    const root = this.requireRoot();
+    const r = await this.exclusive("saving the brief", () => saveBrief(root, room.brief!, this.ownApprover));
+    if (r.ok) await this.keepRoom({ ...room, phase: "saved" });
+    return r;
+  }
+
+  suggestedProjectName(): string {
+    const t = this.room?.brief?.title ?? "new-project";
+    return t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "new-project";
+  }
+
+  async ideaNewProject(dir: string): Promise<ProjectInfo> {
+    const room = await this.requireRoom();
+    if (!room.brief) throw new Error("Pick an idea first.");
+    if (typeof dir !== "string" || !path.isAbsolute(dir)) throw new Error("Choose a folder.");
+    const root = await createProject(dir, room.brief);
+    await this.keepRoom({ ...room, phase: "saved" });
+    return this.openProject(root);
+  }
+
+  async ideaReset(): Promise<null> {
+    await this.keepRoom(null);
+    return null;
+  }
+
+  async brief(): Promise<Brief | null> {
+    return this.root ? loadBrief(this.root) : null;
+  }
+
+  // ---------- Recap ----------
+  async recap(): Promise<Recap> {
+    const root = this.requireRoot();
+    if (this.session) throw new Error("Finish the session first; the Recap looks back on it.");
+    const sprint = activeSprint(root);
+    const questions = sprint ? sprint.questions : (await this.settings()).questions;
+    const vault = new SecretVault();
+    for (const f of [".env", ".env.local"]) if (existsSync(path.join(root, f))) vault.addEnvFile(readFileSync(path.join(root, f), "utf8"));
+    const recap = await gatherRecap(root, { model: await this.model(), questions, vault });
+    this.lastRecap = { recap, results: [] };
+    // The answer key stays here: the UI gets it only after the developer answers.
+    return { ...recap, questions: recap.questions.map((q) => ({ ...q, answer: -1, explain: "" })) };
+  }
+
+  async recapAnswer(answers: RecapAnswer[]): Promise<AnswerResult[]> {
+    if (!this.lastRecap) throw new Error("Open the Recap first.");
+    const clean = (Array.isArray(answers) ? answers : []).filter((a) => a && typeof a.id === "string" && (a.choice === "skip" || Number.isInteger(a.choice)));
+    const results = answerRecap(this.requireRoot(), this.lastRecap.recap, clean);
+    this.lastRecap.results = results;
+    return results;
+  }
+
+  async recapSave(): Promise<{ ok: boolean; message: string }> {
+    if (!this.lastRecap) throw new Error("Open the Recap first.");
+    const { recap, results } = this.lastRecap;
+    const sha = await saveNotes(this.requireRoot(), notesSection(recap, results), recap.task);
+    this.lastRecap = null;
+    return { ok: true, message: sha ? "Added to NOTES.md as one step." : "NOTES.md is up to date." };
+  }
+
+  // ---------- Sprint mode ----------
+  async sprint(): Promise<SprintStatus> {
+    const root = this.requireRoot();
+    const s = activeSprint(root);
+    const brief = loadBrief(root);
+    const left = s ? minutesUntil(s) : null;
+    return {
+      settings: s,
+      minutesLeft: left,
+      timer: s ? timerText(s) : null,
+      cut: s && brief ? scopeCut(brief, Math.max(0, left ?? 0)) : null,
+      warm: this.warm ? { url: this.warm.url, running: this.warm.kw.running, ...(this.warm.last ? { last: this.warm.last } : {}) } : null,
+    };
+  }
+
+  async sprintStart(deadline: string, opts: { questions: boolean; keepWarm: boolean }): Promise<SprintStatus> {
+    const d = new Date(String(deadline));
+    if (Number.isNaN(d.getTime())) throw new Error("Pick a deadline.");
+    startSprint(this.requireRoot(), d, { questions: opts?.questions === true, keepWarm: opts?.keepWarm !== false });
+    await this.syncWarm();
+    return this.sprint();
+  }
+
+  async sprintUpdate(patch: { questions?: boolean; keepWarm?: boolean }): Promise<SprintStatus> {
+    const p: { questions?: boolean; keepWarm?: boolean } = {};
+    if (typeof patch?.questions === "boolean") p.questions = patch.questions;
+    if (typeof patch?.keepWarm === "boolean") p.keepWarm = patch.keepWarm;
+    updateSprint(this.requireRoot(), p);
+    await this.syncWarm();
+    return this.sprint();
+  }
+
+  async sprintStop(): Promise<SprintStatus> {
+    stopSprint(this.requireRoot());
+    await this.syncWarm();
+    return this.sprint();
+  }
+
+  async sprintCut(titles: string[]): Promise<SprintStatus> {
+    const root = this.requireRoot();
+    const brief = loadBrief(root);
+    if (!brief) throw new Error("There is no brief to cut. Make one in the Idea Room.");
+    storeBrief(root, applyCut(brief, (Array.isArray(titles) ? titles : []).filter((t) => typeof t === "string")));
+    this.mapCache = null;
+    return this.sprint();
+  }
+
+  /** Keep-warm runs while a sprint with keep-warm is on and something is live. */
+  private async syncWarm(): Promise<void> {
+    const root = this.root;
+    const s = root ? activeSprint(root) : null;
+    let url: string | undefined;
+    if (root && s?.keepWarm) {
+      const resources = (await this.infra().status().catch(() => null))?.resources ?? [];
+      url = [...resources].reverse().find((r) => r.kind === "deployment" || (r.provider === "render" && r.kind === "service"))?.url;
+    }
+    if (this.warm && (!url || this.warm.url !== url)) {
+      this.warm.kw.stop();
+      this.warm = null;
+    }
+    if (url && s && !this.warm) {
+      const kw = new KeepWarm(url, new Date(s.deadline), this.deps.warmFetch);
+      const w: Warm = { url, kw };
+      this.warm = w;
+      kw.start((ping) => {
+        w.last = ping;
+        this.deps.emit({ type: "warm", url, ping });
+      });
+    }
+  }
+
+  /** Stop timers (window closing, tests). */
+  dispose(): void {
+    this.warm?.kw.stop();
+    this.warm = null;
+  }
+
+  async writeReadme(): Promise<{ ok: boolean; message: string }> {
+    const root = this.requireRoot();
+    return this.exclusive("writing the README", async () => {
+      const infra = this.infra();
+      const [map, status, ctx] = await Promise.all([buildMap(root), infra.status(), infra.context()]);
+      const live = [...status.resources].reverse().find((r) => r.kind === "deployment" || (r.provider === "render" && r.kind === "service"));
+      const md = readmeFor({ name: ctx.name, brief: loadBrief(root), map, env: status.env.map((e) => e.key), url: live?.url, scripts: ctx.scripts, language: ctx.language });
+      return writeReadme(root, md, this.ownApprover);
+    });
   }
 
   async designLint() {
@@ -428,5 +714,29 @@ function sanitizeSettings(p: Partial<Settings>): Partial<Settings> {
   if (p.mode === "pilot" || p.mode === "pair" || p.mode === "learn") out.mode = p.mode;
   if (typeof p.budgetUsd === "number" && p.budgetUsd > 0 && p.budgetUsd <= 100) out.budgetUsd = p.budgetUsd;
   if (Array.isArray(p.recent)) out.recent = p.recent.filter((r) => typeof r === "string").slice(0, 8);
+  if (typeof p.questions === "boolean") out.questions = p.questions;
   return out;
+}
+
+const str = (v: unknown, max = 500) => (typeof v === "string" ? v.slice(0, max) : undefined);
+const strs = (v: unknown, n = 12) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").map((x) => x.slice(0, 300)).slice(0, n) : undefined);
+
+/** The developer edits the brief from the UI: keep only well-formed fields. */
+function cleanBrief(b: Brief, p: Partial<Brief>): Brief {
+  const next: Brief = { ...b };
+  if (str(p.title, 120) !== undefined) next.title = str(p.title, 120)!;
+  if (str(p.forWho) !== undefined) next.forWho = str(p.forWho)!;
+  if (str(p.problem, 1000) !== undefined) next.problem = str(p.problem, 1000)!;
+  if (strs(p.outOfScope)) next.outOfScope = strs(p.outOfScope)!;
+  if (strs(p.killQuestions, 3)) next.killQuestions = strs(p.killQuestions, 3)!;
+  if (p.firstSlice && typeof p.firstSlice === "object") {
+    const steps = Array.isArray(p.firstSlice.steps)
+      ? p.firstSlice.steps
+          .filter((x) => x && typeof x.title === "string" && typeof x.prompt === "string")
+          .slice(0, 12)
+          .map((x) => ({ title: x.title.slice(0, 120), prompt: x.prompt.slice(0, 2000), minutes: Math.max(5, Math.min(600, Math.round(Number(x.minutes) || 30))), must: x.must === true, ...(x.done ? { done: true } : {}) }))
+      : b.firstSlice.steps;
+    next.firstSlice = { summary: str(p.firstSlice.summary, 1000) ?? b.firstSlice.summary, steps };
+  }
+  return next;
 }

@@ -8,9 +8,12 @@ interface Props {
   onPick: () => void;
   onOpen: (root: string) => void;
   onSettings: () => void;
+  onIdea: () => void;
+  /** An Idea Room in progress, to pick up where it stopped. */
+  ideaTitle?: string | null;
 }
 
-export function Home({ recent, agents, keySet, onPick, onOpen, onSettings }: Props) {
+export function Home({ recent, agents, keySet, onPick, onOpen, onSettings, onIdea, ideaTitle }: Props) {
   const ready = agents.filter((a) => a.available);
   return (
     <main className="home">
@@ -34,7 +37,13 @@ export function Home({ recent, agents, keySet, onPick, onOpen, onSettings }: Pro
           <span className="dim">Any git project, JavaScript or Python. Workbench maps it first, then you build in steps you can undo.</span>
         </button>
 
-        <section className="panel">
+        <button className="start" onClick={onIdea}>
+          <span className="label">Or</span>
+          <span className="h">{ideaTitle ? `Continue: ${ideaTitle}` : "Start from an idea"}</span>
+          <span className="dim">Not sure what to build? 20 minutes: your time and skills, up to three ideas compared, then a brief and a first slice.</span>
+        </button>
+
+        <section className="panel" style={{ gridColumn: "1 / -1" }}>
           <header>
             <span className="label">Recent</span>
           </header>

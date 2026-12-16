@@ -1,1 +1,1 @@
-{ "name": "express-api", "dependencies": { "express": "5.0.0", "stripe": "18.0.0" } }
+{ "name": "express-api", "dependencies": { "ejs": "3.1.10", "express": "5.0.0", "mongoose": "8.9.0", "stripe": "18.0.0" } }

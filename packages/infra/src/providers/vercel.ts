@@ -1,4 +1,5 @@
 import { client, type Client } from "../http.ts";
+import type { DeployStatus, Host } from "./host.ts";
 import type { Provider, RunContext } from "./provider.ts";
 import type { ProvisionPlan, Resource } from "../types.ts";
 
@@ -23,6 +24,7 @@ export const vercel: Provider = {
   plans(ctx) {
     const out: ProvisionPlan[] = [];
     const project = vercelProject(ctx.resources);
+    if (ctx.host !== "vercel") return out;
     if (!project) {
       if (!ctx.github) return []; // a Vercel project deploys from GitHub: the GitHub step comes first
       out.push({
@@ -85,12 +87,6 @@ export async function hostEnvKeys(rc: RunContext): Promise<string[] | null> {
   return [...new Set(envs.filter((e) => [e.target ?? []].flat().includes("production")).map((e) => e.key))];
 }
 
-export interface DeployStatus {
-  id: string;
-  url: string;
-  state: "QUEUED" | "INITIALIZING" | "BUILDING" | "READY" | "ERROR" | "CANCELED";
-}
-
 export async function createDeployment(rc: RunContext, ref: string): Promise<DeployStatus> {
   const project = vercelProject(rc.ctx.resources);
   if (!project || !rc.ctx.github) throw new Error("Link a GitHub repo and a Vercel project first.");
@@ -107,3 +103,18 @@ export async function deploymentStatus(rc: RunContext, id: string): Promise<Depl
   const d = await client("vercel", API, rc.token, rc.fetch).get<{ id: string; url: string; readyState: DeployStatus["state"] }>(`/v13/deployments/${encodeURIComponent(id)}`);
   return { id: d.id, url: `https://${d.url}`, state: d.readyState };
 }
+
+export const vercelHost: Host = {
+  id: "vercel",
+  name: "Vercel",
+  linked: vercelProject,
+  envKeys: hostEnvKeys,
+  async pushEnv(rc, vars) {
+    const project = vercelProject(rc.ctx.resources);
+    if (!project) throw new Error("Create the Vercel project first.");
+    await pushEnv(client("vercel", API, rc.token, rc.fetch), project.id, vars);
+  },
+  createDeployment,
+  deploymentStatus,
+  envSettings: "the Vercel project's Environment Variables settings",
+};

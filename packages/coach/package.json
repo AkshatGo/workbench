@@ -1,0 +1,17 @@
+{
+  "name": "@workbench/coach",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@workbench/core": "*",
+    "@workbench/infra": "*",
+    "@workbench/map": "*",
+    "zod": "^4.6.7"
+  }
+}

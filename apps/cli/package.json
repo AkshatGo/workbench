@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@workbench/cleanup": "*",
+    "@workbench/coach": "*",
     "@workbench/core": "*",
     "@workbench/infra": "*",
     "@workbench/map": "*",

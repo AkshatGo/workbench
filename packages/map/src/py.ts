@@ -57,7 +57,8 @@ export async function pyFacts(file: string, source: string): Promise<FileFacts> 
             const kw = keyword(args, "methods");
             methods = kw ? [...walk(kw)].filter((s) => s.type === "string").map((s) => (stringValue(s) ?? "").toUpperCase()) : ["GET"];
           }
-          for (const m of methods) f.routes.push({ method: m, path, line: line(d), owner, handler });
+          const view = def ? renderedTemplate(def) : undefined;
+          for (const m of methods) f.routes.push({ method: m, path, line: line(d), owner, handler, ...(view ? { view } : {}) });
         }
         break;
       }
@@ -69,7 +70,11 @@ export async function pyFacts(file: string, source: string): Promise<FileFacts> 
         const short = fnName.split(".").pop() ?? "";
         const args = right.childForFieldName("arguments");
         if (short === "FastAPI") f.apps.push({ kind: "fastapi", symbol: left.text });
-        if (short === "Flask") f.apps.push({ kind: "flask", symbol: left.text });
+        if (short === "Flask") {
+          f.apps.push({ kind: "flask", symbol: left.text });
+          const dir = stringValue(keyword(args, "static_folder"));
+          if (dir !== "" ) f.statics.push({ dir: dir ?? "static", line: line(n) });
+        }
         if (short === "APIRouter") f.routerPrefixes[left.text] = stringValue(keyword(args, "prefix")) ?? "";
         if (short === "Blueprint") f.routerPrefixes[left.text] = stringValue(keyword(args, "url_prefix")) ?? "";
         break;
@@ -80,6 +85,15 @@ export async function pyFacts(file: string, source: string): Promise<FileFacts> 
         if (fn?.type === "attribute") {
           const attr = fn.childForFieldName("attribute")?.text;
           const obj = fn.childForFieldName("object")?.text ?? "";
+          // app.add_url_rule("/x", view_func=index, methods=[...])
+          if (attr === "add_url_rule") {
+            const path = stringValue(args?.namedChild(0));
+            const vf = keyword(args, "view_func")?.text ?? (args?.namedChild(2)?.type === "identifier" ? args.namedChild(2)!.text : undefined);
+            const kw = keyword(args, "methods");
+            const methods = kw ? [...walk(kw)].filter((x) => x.type === "string").map((x) => (stringValue(x) ?? "").toUpperCase()) : ["GET"];
+            const handler = vf?.split(".")[0];
+            if (path !== null) for (const m of methods) f.routes.push({ method: m, path, line: line(n), owner: obj, ...(handler ? { handler } : {}) });
+          }
           if (attr === "include_router" || attr === "register_blueprint") {
             const target = args?.namedChildren.find((a) => a && a.type !== "keyword_argument");
             const prefix = stringValue(keyword(args, attr === "include_router" ? "prefix" : "url_prefix")) ?? "";
@@ -114,7 +128,9 @@ export async function pyFacts(file: string, source: string): Promise<FileFacts> 
         // SQLModel: class Hero(SQLModel, table=True)
         const supers = n.childForFieldName("superclasses");
         if (!table && supers && /\btable\s*=\s*True\b/.test(supers.text)) table = name.toLowerCase();
-        if (table) f.tables.push({ name: table, symbol: name, line: line(n) });
+        // Flask-SQLAlchemy: class User(db.Model) names its table after the class.
+        if (!table && supers && /\b\w+\.Model\b/.test(supers.text)) table = snake(name);
+        if (table) f.tables.push({ name: table, symbol: name, line: line(n), orm: /\.Model\b/.test(supers?.text ?? "") ? "Flask-SQLAlchemy" : /SQLModel/.test(supers?.text ?? "") ? "SQLModel" : "SQLAlchemy" });
         break;
       }
     }
@@ -132,4 +148,22 @@ function keyword(args: Node | null | undefined, name: string): Node | null {
     if (a?.type === "keyword_argument" && a.childForFieldName("name")?.text === name) return a.childForFieldName("value");
   }
   return null;
+}
+
+/** The first render_template("x.html") call in a view function's body. */
+function renderedTemplate(def: Node): string | undefined {
+  for (const c of walk(def)) {
+    if (c.type !== "call") continue;
+    const fn = c.childForFieldName("function")?.text ?? "";
+    if (fn === "render_template" || fn.endsWith(".render_template")) {
+      const t = stringValue(c.childForFieldName("arguments")?.namedChild(0));
+      if (t) return t;
+    }
+  }
+  return undefined;
+}
+
+/** UserProfile -> user_profile, as Flask-SQLAlchemy names tables. */
+function snake(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2").toLowerCase();
 }

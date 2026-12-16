@@ -80,6 +80,19 @@ export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose }:
           </div>
         </section>
         <section>
+          <span className="label">Questions</span>
+          <span className="dim" style={{ fontSize: 12 }}>
+            Quick checks on key steps in Pair mode, and a few questions in each Recap. A concept you get right twice is never asked again. A sprint can turn them off.
+          </span>
+          <div className="seg">
+            {([true, false] as const).map((q) => (
+              <button key={String(q)} aria-pressed={settings.questions === q} onClick={() => save({ questions: q })}>
+                {q ? "Ask me" : "Off"}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section>
           <span className="label">Session budget</span>
           <span className="dim" style={{ fontSize: 12 }}>
             The built-in agent stops when its estimated spend for a session passes this.

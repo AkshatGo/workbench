@@ -7,6 +7,9 @@ import type { BuildMap } from "@workbench/map";
 import type { CardAnswer, Mode, StepCard } from "@workbench/core";
 import type { CheckResult, Finding, FixReport, QuarantineResult, ScanResult } from "@workbench/cleanup";
 import type { DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport } from "@workbench/infra";
+import type { AnswerResult, Brief, Candidate, IdeaRoomState, Profile, Recap, RecapAnswer, RecapQuestion, ScopeCut, SliceStep, SprintSettings, WarmPing } from "@workbench/coach/types";
+
+export type { AnswerResult, Brief, Candidate, IdeaRoomState, Profile, Recap, RecapAnswer, RecapQuestion, ScopeCut, SliceStep, SprintSettings, WarmPing };
 
 export type { BuildMap, CardAnswer, CheckResult, Finding, Mode, QuarantineResult, ScanResult, StepCard };
 export { KIND_LABEL } from "@workbench/cleanup/labels";
@@ -42,6 +45,8 @@ export interface Settings {
   mode: Mode;
   budgetUsd: number;
   recent: string[];
+  /** Pair and Recap questions. Sprint mode turns them off unless the sprint keeps them. */
+  questions: boolean;
 }
 
 export interface StartSession {
@@ -49,6 +54,17 @@ export interface StartSession {
   agent: string;
   mode: Mode;
   budgetUsd: number;
+  /** The brief's first-slice step this session works on: ticked off when it ends well. */
+  step?: string;
+}
+
+export interface SprintStatus {
+  settings: SprintSettings | null;
+  /** Minutes to the deadline; negative once it has passed. */
+  minutesLeft: number | null;
+  timer: string | null;
+  cut: ScopeCut | null;
+  warm: { url: string; running: boolean; last?: WarmPing } | null;
 }
 
 /** Events pushed from the main process to the UI. */
@@ -73,7 +89,9 @@ export type UiEvent =
   | { type: "ship-check"; name: string; command: string; ok?: boolean }
   /** A provisioning step finished (or was skipped). Never carries values. */
   | { type: "infra"; ok: boolean; summary: string }
-  | { type: "deploy"; state: string; url?: string; message?: string };
+  | { type: "deploy"; state: string; url?: string; message?: string }
+  /** Keep-warm pinged the live app. */
+  | { type: "warm"; url: string; ping: WarmPing };
 
 export type { FixReport, DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport };
 export { THEMES, type Theme } from "@workbench/infra/themes";
@@ -122,6 +140,33 @@ export interface WorkbenchApi {
   designLint(): Promise<DesignFinding[]>;
   /** Write a starter theme through a card. */
   applyTheme(id: string): Promise<{ ok: boolean; path?: string; message: string }>;
+  /** Where the app runs; only before one is linked. */
+  setHost(host: "vercel" | "render"): Promise<InfraStatus>;
+  /** The Idea Room as it stands, or null. */
+  idea(): Promise<IdeaRoomState | null>;
+  /** Start (or restart) the room and score the ideas. In a project, it asks what to build next. */
+  ideaCompare(input: { profile: Profile; ideas: string[]; existing: boolean }): Promise<IdeaRoomState>;
+  ideaRescore(id: string, s: { value?: number; effort?: number }): Promise<IdeaRoomState>;
+  /** Pick one idea; the brief is drafted from it. */
+  ideaPick(id: string): Promise<IdeaRoomState>;
+  ideaEditBrief(patch: Partial<Brief>): Promise<IdeaRoomState>;
+  /** Write BRIEF.md into the open project, through a card. */
+  ideaSave(): Promise<{ ok: boolean; message: string }>;
+  /** Start a new project folder from the brief and open it. */
+  ideaNewProject(): Promise<ProjectInfo | null>;
+  ideaReset(): Promise<null>;
+  brief(): Promise<Brief | null>;
+  recap(): Promise<Recap>;
+  recapAnswer(answers: RecapAnswer[]): Promise<AnswerResult[]>;
+  recapSave(): Promise<{ ok: boolean; message: string }>;
+  sprint(): Promise<SprintStatus>;
+  sprintStart(deadline: string, opts: { questions: boolean; keepWarm: boolean }): Promise<SprintStatus>;
+  sprintUpdate(patch: { questions?: boolean; keepWarm?: boolean }): Promise<SprintStatus>;
+  sprintStop(): Promise<SprintStatus>;
+  /** Move these steps out of the first slice. */
+  sprintCut(titles: string[]): Promise<SprintStatus>;
+  /** README.md with the Build Map as its diagram, through a card. */
+  writeReadme(): Promise<{ ok: boolean; message: string }>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -157,6 +202,25 @@ export const CHANNELS = [
   "deploy",
   "designLint",
   "applyTheme",
+  "setHost",
+  "idea",
+  "ideaCompare",
+  "ideaRescore",
+  "ideaPick",
+  "ideaEditBrief",
+  "ideaSave",
+  "ideaNewProject",
+  "ideaReset",
+  "brief",
+  "recap",
+  "recapAnswer",
+  "recapSave",
+  "sprint",
+  "sprintStart",
+  "sprintUpdate",
+  "sprintStop",
+  "sprintCut",
+  "writeReadme",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;
@@ -171,4 +235,5 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: "pair",
   budgetUsd: 2,
   recent: [],
+  questions: true,
 };

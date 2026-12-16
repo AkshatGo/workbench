@@ -14,14 +14,19 @@ import {
   listCheckpoints,
   openKeyStore,
   repoRoot,
+  Ledger,
   rollback,
   SecretVault,
+  Session,
   type AgentAdapter,
+  type Mode,
 } from "@workbench/core";
 import { buildMap, renderText } from "@workbench/map";
 import { IgnoreStore, KIND_LABEL, quarantine, scan, type Finding, type Fix } from "@workbench/cleanup";
 import { applyTheme, deploy, designLint, Infra, meterText, providerById, shipCheck, THEMES, type ProviderId, type ShipItem } from "@workbench/infra";
+import { activeSprint, anthropicModel, timerText, type Model } from "@workbench/coach";
 import { TerminalApprover } from "./approver.ts";
+import { ideaCommand, readmeCommand, recapCommand, sprintCommand } from "./loop.ts";
 import { c, renderCard } from "./ui.ts";
 
 const VERSION = "0.0.1";
@@ -53,6 +58,16 @@ async function agents(): Promise<AgentAdapter[]> {
   const ks = await openKeyStore({ dir: CONFIG_DIR });
   const apiKey = process.env.ANTHROPIC_API_KEY ?? (await ks.get("anthropic")) ?? undefined;
   return agentRegistry({ claude: { apiKey }, custom: cfg.agents, hookCommand: hookCommand() });
+}
+
+async function anthropicKey(): Promise<string | undefined> {
+  const ks = await openKeyStore({ dir: CONFIG_DIR });
+  return process.env.ANTHROPIC_API_KEY ?? (await ks.get("anthropic")) ?? undefined;
+}
+
+async function coachModel(): Promise<Model | null> {
+  const k = await anthropicKey();
+  return k ? anthropicModel(k) : null;
 }
 
 async function projectRoot(dir: string): Promise<string> {
@@ -102,8 +117,9 @@ program
   .option("-C, --dir <dir>", "project folder", ".")
   .option("--budget <usd>", "stop when estimated spend passes this (Claude SDK)", "2")
   .option("--model <model>", "model for the Claude SDK agent")
-  .option("--accept-low", "accept low-risk steps without asking")
-  .action(async (taskWords: string[], o: { agent?: string; dir: string; budget: string; model?: string; acceptLow?: boolean }) => {
+  .option("--accept-low", "accept low-risk steps without asking (Pilot mode)")
+  .option("--mode <mode>", "pilot, pair (default) or learn")
+  .action(async (taskWords: string[], o: { agent?: string; dir: string; budget: string; model?: string; acceptLow?: boolean; mode?: string }) => {
     const task = taskWords.join(" ");
     const root = await projectRoot(o.dir);
     const list = await agents();
@@ -127,14 +143,23 @@ program
     }
     vault.add(process.env.ANTHROPIC_API_KEY);
 
-    const gate = new Gate({ root, approver: new TerminalApprover({ autoAcceptLow: o.acceptLow }), vault });
-    console.log(`${c.bold("Workbench")} ${c.dim("·")} ${agent.name} ${c.dim("·")} ${c.dim(root)}`);
-    console.log(c.dim(`Task: ${task}`));
-
+    // A session keeps the record the Recap reads, and applies the mode, ownership and sprint settings.
+    const mode = (o.acceptLow ? "pilot" : o.mode ?? "pair") as Mode;
+    if (!["pilot", "pair", "learn"].includes(mode)) {
+      console.error(c.fail(`Unknown mode "${mode}".`) + " Use pilot, pair or learn.");
+      process.exit(2);
+    }
+    const sprint = activeSprint(root);
+    let session: Session | null = null;
+    const approver = new TerminalApprover({ autoAcceptLow: o.acceptLow, onAnswer: (id, a) => session?.answerQuestion(id, a) });
     const controller = new AbortController();
     process.once("SIGINT", () => controller.abort());
+    session = new Session(task, { root, agent, mode, approver, vault, budgetUsd: Number(o.budget), model: o.model, signal: controller.signal, ledger: new Ledger(root), questions: !(sprint && !sprint.questions) });
+    console.log(`${c.bold("Workbench")} ${c.dim("·")} ${agent.name} ${c.dim("·")} ${mode} ${c.dim("·")} ${c.dim(root)}${sprint ? c.warn(`  sprint: ${timerText(sprint)}`) : ""}`);
+    console.log(c.dim(`Task: ${task}`));
+
     let ok = false;
-    for await (const e of agent.run(task, { root, gate, vault, budgetUsd: Number(o.budget), model: o.model, signal: controller.signal })) {
+    for await (const e of session.run()) {
       switch (e.type) {
         case "text":
           console.log(`\n${c.agent("●")} ${e.text}`);
@@ -152,12 +177,13 @@ program
           ok = e.ok;
           console.log(`\n${e.ok ? c.mine("Done.") : c.fail("Stopped.")} ${e.summary}${e.costUsd ? c.dim(`  ($${e.costUsd.toFixed(4)})`) : ""}`);
           break;
-        case "card":
-          break; // the approver already showed it
+        default:
+          break; // cards: the approver already showed them
       }
     }
-    const counts = gate.history.reduce<Record<string, number>>((m, card) => ((m[card.status] = (m[card.status] ?? 0) + 1), m), {});
+    const counts = session.record.cards.reduce<Record<string, number>>((m, card) => ((m[card.status] = (m[card.status] ?? 0) + 1), m), {});
     console.log(c.dim(`Steps: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}`));
+    if (session.record.checkpoints.length) console.log(c.dim("Close the loop: wb recap"));
     process.exitCode = ok ? 0 : 1;
   });
 
@@ -275,13 +301,13 @@ program
 
 program
   .command("connect")
-  .description("Connect an account (github, neon, vercel): checks the token, then keeps it in the OS keychain")
+  .description("Connect an account (github, neon, vercel, render): checks the token, then keeps it in the OS keychain")
   .argument("<provider>")
   .option("-C, --dir <dir>", "project folder", ".")
   .action(async (id: string, o: { dir: string }) => {
     const p = providerById(id);
     if (!p?.info.token) {
-      console.error(c.fail(`Unknown account "${id}".`) + " Use github, neon or vercel.");
+      console.error(c.fail(`Unknown account "${id}".`) + " Use github, neon, vercel or render.");
       process.exit(2);
     }
     console.log(c.dim(`Make a token at ${p.info.token.url} (${p.info.token.scopes}).`));
@@ -357,7 +383,7 @@ program
       approver: new TerminalApprover(),
       onEvent: (e) => {
         if (e.type === "pushing") console.log(c.dim(`pushing ${e.branch} …`));
-        if (e.type === "state") console.log(c.dim(`vercel: ${e.status.state.toLowerCase()}`));
+        if (e.type === "state") console.log(c.dim(`host: ${e.status.state.toLowerCase()}`));
       },
     });
     console.log(r.ok ? `${c.mine("✓ live")} ${r.url}` : c.fail(r.message));
@@ -394,6 +420,100 @@ theme
     const r = await applyTheme(await projectRoot(o.dir), id, new TerminalApprover());
     console.log(r.ok ? `${c.mine("✓")} ${r.message}` : c.fail(r.message));
     process.exitCode = r.ok ? 0 : 1;
+  });
+
+program
+  .command("idea")
+  .description("Idea Room: compare up to three ideas on value and effort, pick one, leave with a brief and a first slice")
+  .argument("[ideas...]", "your ideas, each in quotes; none and Workbench suggests some")
+  .option("--hours <n>", "hours you can put in before the first slice should work")
+  .option("--skills <text>", "what you are comfortable with")
+  .option("--stack <js|py|either>", "language")
+  .option("--pick <a|b|c>", "the idea to go with, without asking")
+  .option("--new <folder>", "start a new project folder from the brief")
+  .option("--no-ai", "score and write the brief yourself")
+  .option("-C, --dir <dir>", "project folder (in a repo, the room asks what to build next)", ".")
+  .action(async (ideas: string[], o: { hours?: string; skills?: string; stack?: string; pick?: string; new?: string; ai: boolean; dir: string }) => {
+    const abs = path.resolve(o.dir);
+    const root = !o.new && (await isRepo(abs)) ? await repoRoot(abs) : null;
+    try {
+      await ideaCommand(ideas, o, { root, model: await coachModel(), approver: new TerminalApprover() });
+    } catch (e) {
+      console.error(c.fail((e as Error).message));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("recap")
+  .description("End a session: what changed on the map, two or three questions about your code, notes in NOTES.md")
+  .option("--since <commit>", "recap from this commit instead of the last session's start")
+  .option("--no-questions", "skip the questions")
+  .option("--save", "add to NOTES.md without asking")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (o: { since?: string; questions: boolean; save?: boolean; dir: string }) => {
+    const root = await projectRoot(o.dir);
+    const vault = new SecretVault();
+    for (const f of [".env", ".env.local"]) if (existsSync(path.join(root, f))) vault.addEnvFile(readFileSync(path.join(root, f), "utf8"));
+    try {
+      await recapCommand(root, o, { model: await coachModel(), vault });
+    } catch (e) {
+      console.error(c.fail((e as Error).message));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("sprint")
+  .description("Sprint mode for a deadline: timer, scope cutter, questions off, keep-warm. start | status | cut | warm | stop")
+  .argument("[action]", "start, status, cut, warm or stop", "status")
+  .option("--until <when>", "deadline: 18:00, 3h, 90m or an ISO date")
+  .option("--questions", "keep Recap and Pair questions on during the sprint")
+  .option("--no-warm", "do not keep the live app warm")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (action: string, o: { until?: string; questions?: boolean; warm?: boolean; dir: string }) => {
+    const root = await projectRoot(o.dir);
+    try {
+      await sprintCommand(root, action, o, { infra: await infraFor(root), approver: new TerminalApprover() });
+    } catch (e) {
+      console.error(c.fail((e as Error).message));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("readme")
+  .description("Write README.md with the Build Map as its architecture diagram (shown as a card first)")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (o: { dir: string }) => {
+    const root = await projectRoot(o.dir);
+    await readmeCommand(root, { infra: await infraFor(root), approver: new TerminalApprover() });
+  });
+
+program
+  .command("host")
+  .description("Where the app runs: vercel or render. With no argument, shows the current host")
+  .argument("[host]")
+  .option("-C, --dir <dir>", "project folder", ".")
+  .action(async (host: string | undefined, o: { dir: string }) => {
+    const root = await projectRoot(o.dir);
+    const infra = await infraFor(root);
+    if (!host) {
+      const s = await infra.status();
+      console.log(`${s.host === "vercel" ? "Vercel" : "Render"} ${c.dim(s.hostChosen ? "(your choice)" : "(picked for this framework; change it with wb host render|vercel)")}`);
+      return;
+    }
+    if (host !== "vercel" && host !== "render") {
+      console.error(c.fail(`Unknown host "${host}".`) + " Use vercel or render.");
+      process.exit(2);
+    }
+    try {
+      await infra.setHost(host);
+      console.log(`${c.mine("✓")} This project deploys to ${host === "vercel" ? "Vercel" : "Render"}. ${c.dim("See the steps: wb infra")}`);
+    } catch (e) {
+      console.error(c.fail((e as Error).message));
+      process.exit(1);
+    }
   });
 
 program

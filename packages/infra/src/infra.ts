@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { checkpoint, evaluate, redact, SecretVault, type Approver, type KeyStore, type StepCard } from "@workbench/core";
 import { addToExample, ensureIgnored, localEnvFile, readLocalEnv, writeLocalEnv } from "./env.ts";
 import { InfraState, projectContext, type ProjectContext } from "./project.ts";
-import { PROVIDERS, providerById, type Provider, type RunContext } from "./providers/index.ts";
-import { hostEnvKeys } from "./providers/vercel.ts";
-import type { Account, Fetch, Meter, ProviderId, ProviderInfo, ProvisionPlan, ProvisionResult, Resource } from "./types.ts";
+import { HOSTS, PROVIDERS, providerById, type Host, type Provider, type RunContext } from "./providers/index.ts";
+import { RENDER_REGIONS } from "./providers/render.ts";
+import type { Account, Fetch, HostId, Meter, ProviderId, ProviderInfo, ProvisionPlan, ProvisionResult, Resource } from "./types.ts";
 
 export interface InfraOptions {
   root: string;
@@ -37,6 +37,9 @@ export interface InfraStatus {
   env: EnvStatus[];
   envFile: string;
   plans: ProvisionPlan[];
+  /** Where the app runs, and whether the developer chose it (else Workbench picked by framework). */
+  host: HostId;
+  hostChosen: boolean;
 }
 
 const tokenKey = (id: ProviderId) => `token:${id}`;
@@ -94,12 +97,12 @@ export class Infra {
     const local = readLocalEnv(ctx.root, file);
     let host: string[] | null = null;
     try {
-      host = await hostEnvKeys(await this.runContext(ctx, "vercel"));
+      host = await HOSTS[ctx.host].envKeys(await this.runContext(ctx, ctx.host));
     } catch {
       host = null;
     }
     const env = ctx.envRead.filter((k) => !/^(NODE_ENV|VERCEL.*|PORT)$/.test(k)).map((key) => ({ key, local: key in local, host: host ? host.includes(key) : null }));
-    return { providers, resources: ctx.resources, env, envFile: file, plans: await this.plans(ctx) };
+    return { providers, resources: ctx.resources, env, envFile: file, plans: await this.plans(ctx), host: ctx.host, hostChosen: !!ctx.hostChoice };
   }
 
   /** Every step that would move this project forward now, in order. */
@@ -116,22 +119,23 @@ export class Infra {
     }
     // Values set here but missing on the host.
     try {
-      const rc = await this.runContext(ctx, "vercel");
-      const host = await hostEnvKeys(rc);
+      const h: Host = HOSTS[ctx.host];
+      const rc = await this.runContext(ctx, h.id);
+      const host = await h.envKeys(rc);
       if (host) {
-        const missing = ctx.envRead.filter((k) => k in local && !host.includes(k));
+        const missing = ctx.envRead.filter((k) => k in local && !host.includes(k) && !/^(PORT|NODE_ENV)$/.test(k));
         if (missing.length)
           out.push({
-            id: "vercel:sync-env",
-            provider: "vercel",
+            id: `${h.id}:sync-env`,
+            provider: h.id,
             action: "sync-env",
-            title: `Set ${missing.length} env var${missing.length === 1 ? "" : "s"} on Vercel`,
-            what: `Copy ${missing.join(", ")} from your ${localEnvFile(ctx)} to the Vercel project (production and preview), encrypted.`,
+            title: `Set ${missing.length} env var${missing.length === 1 ? "" : "s"} on ${h.name}`,
+            what: `Copy ${missing.join(", ")} from your ${localEnvFile(ctx)} to ${h.id === "vercel" ? "the Vercel project (production and preview), encrypted" : "the Render service"}.`,
             creates: [],
             env: missing,
             envTargets: ["host"],
             cost: "Free.",
-            undo: "Remove them in the Vercel project's Environment Variables settings.",
+            undo: `Remove them in ${h.envSettings}.`,
             input: { keys: missing },
           });
       }
@@ -192,11 +196,11 @@ export class Infra {
     if (changed.length) await checkpoint(ctx.root, { stepId: `infra-${randomUUID().slice(0, 8)}`, title: `Infra: ${result.plan.title}`, files: changed, body: `Env keys: ${keys.join(", ")} (values in ${file}, not committed).` });
     // Values meant for the host too go there as soon as a host exists.
     if (result.plan.envTargets.includes("host")) {
-      const vp = providerById("vercel")!;
       const fresh = await this.context();
-      const rc = await this.runContext(fresh, "vercel");
-      if (rc.token && fresh.resources.some((r) => r.provider === "vercel")) {
-        await vp.run({ ...result.plan, id: "vercel:sync-env", provider: "vercel", action: "sync-env", input: { keys } }, rc).catch(() => undefined);
+      const h = HOSTS[fresh.host];
+      const rc = await this.runContext(fresh, h.id);
+      if (rc.token && h.linked(fresh.resources)) {
+        await h.pushEnv(rc, keys.map((k) => ({ key: k, value: result.env[k]! }))).catch(() => undefined);
       }
     }
   }
@@ -205,6 +209,15 @@ export class Infra {
     const { env, ...rest } = result;
     this.opts.onEvent?.({ type: "result", result: { ...rest, summary: redact(rest.summary, this.vault), envKeys: Object.keys(env) } });
     return result;
+  }
+
+  /** Where the app should run. Only before a host is linked: moving a live app is a manual job. */
+  async setHost(host: HostId): Promise<HostId> {
+    const ctx = await this.context();
+    const linked = Object.values(HOSTS).find((h) => h.linked(ctx.resources));
+    if (linked && linked.id !== host) throw new Error(`This project already deploys to ${linked.name}. Delete that link first if you really want to move it.`);
+    new InfraState(ctx.root).setHost(host);
+    return host;
   }
 
   /** Usage against each free tier. Providers that cannot be reached are left out. */
@@ -230,6 +243,7 @@ export function cardFor(plan: ProvisionPlan, risk: StepCard["risk"], reason: str
   const lines = [
     ...plan.creates.map((c) => `+ creates  ${c}`),
     ...(plan.env.length ? [`+ env      ${plan.env.join(", ")}  →  ${plan.envTargets.map((t) => (t === "local" ? envFile : "host")).join(" and ")}`] : []),
+    ...(plan.details ?? []).map((d) => `  ${d.label.padEnd(8)} ${d.value}`),
     `  cost     ${plan.cost}`,
     `  undo     ${plan.undo}`,
     ...(plan.manual ?? []).map((m) => `  you      ${m.key}: ${m.how} (${m.url})`),
@@ -253,5 +267,6 @@ function withEdits(plan: ProvisionPlan, input: Record<string, unknown>): Provisi
   const next = { ...plan, input: { ...plan.input } };
   if (typeof input.name === "string" && /^[a-z0-9][a-z0-9-]{0,59}$/.test(input.name)) next.input.name = input.name;
   if (typeof input.region_id === "string" && /^(aws|azure)-[a-z0-9-]+$/.test(input.region_id)) next.input.region_id = input.region_id;
+  if (typeof input.region === "string" && (RENDER_REGIONS as readonly string[]).includes(input.region)) next.input.region = input.region;
   return next;
 }

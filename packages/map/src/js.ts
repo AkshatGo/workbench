@@ -115,17 +115,30 @@ export async function jsFacts(file: string, source: string, grammar: Grammar): P
         if (fn.type === "member_expression") {
           const obj = fn.childForFieldName("object")?.text ?? "";
           const prop = fn.childForFieldName("property")?.text ?? "";
+          // mongoose.model("User", schema), sequelize.define("User", {...})
+          if ((prop === "model" && /^(mongoose|connection|conn|db)$/.test(obj)) || (prop === "define" && /^(sequelize|db)$/.test(obj))) {
+            const nm = stringValue(args?.namedChild(0));
+            const decl = n.parent?.type === "variable_declarator" ? n.parent.childForFieldName("name")?.text : undefined;
+            if (nm && (args?.namedChildCount ?? 0) >= 2) f.tables.push({ name: nm, symbol: decl ?? nm, line: line(n), orm: prop === "model" ? "Mongoose" : "Sequelize" });
+            break;
+          }
           if (!expressVars.has(obj)) break;
           const first = args?.namedChild(0);
           const path = stringValue(first);
           if (HTTP.has(prop) && path !== null) {
             const handler = args?.namedChild(args.namedChildCount - 1);
-            f.routes.push({ method: prop === "all" ? "ANY" : prop.toUpperCase(), path, line: line(n), owner: obj, handler: handler?.type === "identifier" ? handler.text : undefined });
+            const view = handler && /function|arrow_function/.test(handler.type) ? renderedView(handler) : undefined;
+            f.routes.push({ method: prop === "all" ? "ANY" : prop.toUpperCase(), path, line: line(n), owner: obj, handler: handler?.type === "identifier" ? handler.text : undefined, ...(view ? { view } : {}) });
           } else if (prop === "use" && path !== null) {
+            const st = staticDir(args?.namedChild(1));
+            if (st) f.statics.push({ dir: st, line: line(n) });
             for (let i = 1; i < (args?.namedChildCount ?? 0); i++) {
               const a = args!.namedChild(i);
               if (a?.type === "identifier") f.mounts.push({ target: a.text, prefix: path });
             }
+          } else if (prop === "use" && path === null) {
+            const st = staticDir(first);
+            if (st) f.statics.push({ dir: st, line: line(n) });
           } else if (prop === "route" && path !== null) {
             // app.route("/x").get(...).post(...)
             let p: Node | null = n.parent;
@@ -165,6 +178,29 @@ export async function jsFacts(file: string, source: string, grammar: Grammar): P
   f.env = [...new Set(f.env)];
   f.exports = [...new Set(f.exports)];
   return f;
+}
+
+/** res.render("view") inside an inline route handler. */
+function renderedView(handler: Node): string | undefined {
+  for (const c of walk(handler)) {
+    if (c.type !== "call_expression") continue;
+    const fn = c.childForFieldName("function");
+    if (fn?.type === "member_expression" && fn.childForFieldName("property")?.text === "render") {
+      const v = stringValue(c.childForFieldName("arguments")?.namedChild(0));
+      if (v) return v;
+    }
+  }
+  return undefined;
+}
+
+/** express.static("public") / express.static(path.join(__dirname, "public")). */
+function staticDir(n: Node | null | undefined): string | undefined {
+  if (n?.type !== "call_expression" || !/\.static$|^static$/.test(n.childForFieldName("function")?.text ?? "")) return undefined;
+  const a = n.childForFieldName("arguments")?.namedChild(0);
+  const direct = stringValue(a);
+  if (direct !== null) return direct.replace(/^\.\//, "");
+  const strs = a ? [...walk(a)].filter((x) => x.type === "string").map((x) => stringValue(x) ?? "") : [];
+  return strs.length ? strs[strs.length - 1]!.replace(/^\.\//, "") : undefined;
 }
 
 export function nextMethods(f: FileFacts): string[] {

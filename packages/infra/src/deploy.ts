@@ -3,7 +3,7 @@ import { evaluate, git, type Approver, type StepCard } from "@workbench/core";
 import type { Infra } from "./infra.ts";
 import { InfraState } from "./project.ts";
 import { pushWithToken } from "./providers/github.ts";
-import { createDeployment, deploymentStatus, type DeployStatus } from "./providers/vercel.ts";
+import { HOSTS, type DeployStatus } from "./providers/index.ts";
 import { shipCheck, type ShipReport } from "./ship.ts";
 
 export type DeployEvent =
@@ -38,9 +38,10 @@ const MARK = { pass: "✓", warn: "!", fail: "✗", skip: "–" } as const;
 export async function deploy(infra: Infra, opts: DeployOptions): Promise<DeployResult> {
   const finish = (r: DeployResult) => (opts.onEvent?.({ type: "done", result: r }), r);
   const ctx = await infra.context();
-  const rc = await infra.runContext(ctx, "vercel");
-  if (!rc.token) return finish({ ok: false, message: "Connect Vercel first (Ship screen, or `wb connect`)." });
-  if (!ctx.github || !ctx.resources.some((r) => r.provider === "vercel" && r.kind === "project")) return finish({ ok: false, message: "Create the GitHub repo and the Vercel project first (Ship screen, or `wb provision`)." });
+  const host = HOSTS[ctx.host];
+  const rc = await infra.runContext(ctx, host.id);
+  if (!rc.token) return finish({ ok: false, message: `Connect ${host.name} first (Ship screen, or \`wb connect ${host.id}\`).` });
+  if (!ctx.github || !host.linked(ctx.resources)) return finish({ ok: false, message: `Create the GitHub repo and the ${host.name} ${host.id === "vercel" ? "project" : "service"} first (under Next steps on the Ship screen, or \`wb provision\`).` });
 
   const report = opts.report ?? (await shipCheck(infra));
   opts.onEvent?.({ type: "ship", report });
@@ -50,7 +51,7 @@ export async function deploy(infra: Infra, opts: DeployOptions): Promise<DeployR
   const card: StepCard = {
     id: randomUUID().slice(0, 8),
     title: `Deploy ${ctx.branch} (${head}) to production`,
-    what: fails.length ? `Ship check found ${fails.length} problem${fails.length === 1 ? "" : "s"}. Deploying anyway is your call.` : "Ship check passed. Vercel builds this commit from GitHub and puts it live.",
+    what: fails.length ? `Ship check found ${fails.length} problem${fails.length === 1 ? "" : "s"}. Deploying anyway is your call.` : `Ship check passed. ${host.name} builds this commit from GitHub and puts it live.`,
     tool: "Deploy",
     risk: decision.risk,
     reason: decision.reason,
@@ -81,17 +82,17 @@ export async function deploy(infra: Infra, opts: DeployOptions): Promise<DeployR
     }
   }
 
-  let status = await createDeployment(rc, ctx.branch);
+  let status = await host.createDeployment(rc, ctx.branch);
   opts.onEvent?.({ type: "state", status });
   const until = Date.now() + (opts.timeoutMs ?? 15 * 60_000);
   while (!["READY", "ERROR", "CANCELED"].includes(status.state)) {
-    if (Date.now() > until) return finish({ ok: false, url: status.url, state: status.state, message: `Still ${status.state.toLowerCase()} after 15 minutes; check it on Vercel.` });
+    if (Date.now() > until) return finish({ ok: false, url: status.url, state: status.state, message: `Still ${status.state.toLowerCase()} after 15 minutes; check it on ${host.name}.` });
     await new Promise((r) => setTimeout(r, opts.pollMs ?? 3000));
-    const next = await deploymentStatus(rc, status.id);
+    const next = await host.deploymentStatus(rc, status.id);
     if (next.state !== status.state) opts.onEvent?.({ type: "state", status: next });
     status = next;
   }
-  if (status.state !== "READY") return finish({ ok: false, url: status.url, state: status.state, message: `The build ${status.state === "ERROR" ? "failed" : "was canceled"} on Vercel. Its log explains why.` });
-  new InfraState(ctx.root).add({ provider: "vercel", kind: "deployment", id: status.id, name: head, url: status.url });
+  if (status.state !== "READY") return finish({ ok: false, url: status.url, state: status.state, message: `The build ${status.state === "ERROR" ? "failed" : "was canceled"} on ${host.name}. Its log explains why.` });
+  new InfraState(ctx.root).add({ provider: host.id, kind: "deployment", id: status.id, name: head, url: status.url });
   return finish({ ok: true, url: status.url, state: status.state, message: `Live at ${status.url}` });
 }

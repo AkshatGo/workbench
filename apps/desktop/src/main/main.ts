@@ -100,6 +100,30 @@ app.whenReady().then(async () => {
     deploy: () => service.deploy(),
     designLint: () => service.designLint(),
     applyTheme: (id) => service.applyTheme(id),
+    setHost: (h) => service.setHost(h),
+    idea: () => service.idea(),
+    ideaCompare: (input) => service.ideaCompare(input),
+    ideaRescore: (id, sc) => service.ideaRescore(id, sc),
+    ideaPick: (id) => service.ideaPick(id),
+    ideaEditBrief: (patch) => service.ideaEditBrief(patch),
+    ideaSave: () => service.ideaSave(),
+    ideaNewProject: async () => {
+      if (!win) return null;
+      const r = await dialog.showSaveDialog(win, { title: "New project folder", buttonLabel: "Create project", nameFieldLabel: "Folder", defaultPath: service.suggestedProjectName() });
+      if (r.canceled || !r.filePath) return null;
+      return service.ideaNewProject(r.filePath);
+    },
+    ideaReset: () => service.ideaReset(),
+    brief: () => service.brief(),
+    recap: () => service.recap(),
+    recapAnswer: (a) => service.recapAnswer(a),
+    recapSave: () => service.recapSave(),
+    sprint: () => service.sprint(),
+    sprintStart: (d, o) => service.sprintStart(d, o),
+    sprintUpdate: (p) => service.sprintUpdate(p),
+    sprintStop: () => service.sprintStop(),
+    sprintCut: (t) => service.sprintCut(t),
+    writeReadme: () => service.writeReadme(),
     settings: () => service.settings(),
     saveSettings: (p) => service.saveSettings(p),
   };

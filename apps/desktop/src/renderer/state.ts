@@ -70,6 +70,7 @@ export function sessionReducer(s: SessionState, e: UiEvent | { type: "reset" }):
     case "ship":
     case "ship-check":
     case "deploy":
+    case "warm":
       return s;
   }
 }
