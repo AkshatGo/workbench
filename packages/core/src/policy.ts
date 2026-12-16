@@ -70,7 +70,7 @@ export function evaluate(call: ToolCall, opts: PolicyOptions): GateDecision {
   const { tool, input } = call;
 
   if (READ_TOOLS.has(tool)) return evaluateRead(tool, input, opts);
-  if (WRITE_TOOLS.has(tool)) return evaluateWrite(input, opts);
+  if (WRITE_TOOLS.has(tool) || tool === "ApplyChange") return evaluateWrite(input, opts);
   if (tool === "Bash" || tool === "Shell" || tool === "BashOutput") {
     if (tool === "BashOutput") return allow("low", "reads output of a command that already passed the gate");
     return evaluateCommand(String(input.command ?? ""), opts);
