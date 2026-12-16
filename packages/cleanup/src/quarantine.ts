@@ -149,6 +149,30 @@ export async function quarantine(root: string, findings: Finding[], opts: Quaran
   }
 }
 
+/**
+ * Run the project's own checks against HEAD in a throwaway worktree, so builds
+ * and caches never touch the developer's tree. Used by Ship check.
+ */
+export async function runProjectChecks(root: string, opts: { checks?: Check[]; onEvent?: (e: QuarantineEvent) => void; checkTimeoutMs?: number } = {}): Promise<CheckResult[]> {
+  const checks = opts.checks ?? detectChecks(root);
+  if (checks.length === 0) return [];
+  const wt = await createWorktree(root);
+  const links = linkDependencies(root, wt.dir);
+  try {
+    const out: CheckResult[] = [];
+    for (const c of checks) {
+      opts.onEvent?.({ type: "check-start", name: c.name, command: commandText(c) });
+      const r = await runCheck(c, wt.dir, opts.checkTimeoutMs);
+      out.push(r);
+      opts.onEvent?.({ type: "check-done", result: r });
+    }
+    return out;
+  } finally {
+    for (const l of links) safeUnlink(l);
+    await wt.dispose();
+  }
+}
+
 /** The project's own safety net: its test and build commands, JavaScript and Python. */
 export function detectChecks(root: string): Check[] {
   const checks: Check[] = [];

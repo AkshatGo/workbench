@@ -85,6 +85,11 @@ describe("permission gate policy", () => {
     expect(evaluateCommand("npm test").kind).toBe("ask");
   });
 
+  it("always asks, at high risk, before creating cloud resources or deploying", () => {
+    expect(evaluate({ tool: "Provision", input: { provider: "neon" } }, { root })).toMatchObject({ kind: "ask", risk: "high" });
+    expect(evaluate({ tool: "Deploy", input: {} }, { root })).toMatchObject({ kind: "ask", risk: "high" });
+  });
+
   it("fails closed on unknown tools and asks before MCP calls", () => {
     expect(kind("SomethingNew", {})).toBe("ask");
     expect(evaluate({ tool: "mcp__vercel__deploy", input: {} }, { root })).toMatchObject({ kind: "ask", risk: "high" });
