@@ -14,6 +14,8 @@ let win: BrowserWindow | null = null;
 // containers and CI that run as root, where Chromium refuses to start sandboxed.
 if (process.env.WORKBENCH_NO_SANDBOX === "1") app.commandLine.appendSwitch("no-sandbox");
 else app.enableSandbox();
+// Headless screenshots (smoke tests, CI) render in software; GPU capture fails on virtual displays.
+if (process.env.WORKBENCH_SCREENSHOT) app.disableHardwareAcceleration();
 
 function createWindow(service: WorkbenchService) {
   win = new BrowserWindow({
@@ -52,7 +54,7 @@ function trusted(e: IpcMainInvokeEvent): boolean {
   return url.startsWith("file://") && e.sender === win?.webContents;
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // No remote content, no permissions (camera, notifications, …).
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
@@ -61,7 +63,7 @@ app.whenReady().then(() => {
 
   const dataDir = app.getPath("userData");
   const emit = (e: UiEvent) => win?.webContents.send(EVENT_CHANNEL, e);
-  const service = new WorkbenchService({ dataDir, keys: safeStorageKeys(dataDir), emit });
+  const service = new WorkbenchService({ dataDir, keys: await safeStorageKeys(dataDir), emit });
 
   const handlers: Record<Channel, (...args: any[]) => Promise<unknown>> = {
     pickProject: async () => {
@@ -107,9 +109,14 @@ app.whenReady().then(() => {
   if (shot) {
     void opening.then(() =>
       setTimeout(async () => {
-        const img = await win?.webContents.capturePage();
-        if (img) (await import("node:fs")).writeFileSync(shot, img.toPNG());
-        app.quit();
+        try {
+          const img = await win?.webContents.capturePage();
+          if (img) (await import("node:fs")).writeFileSync(shot, img.toPNG());
+          app.quit();
+        } catch (e) {
+          console.error(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`);
+          app.exit(1);
+        }
       }, Number(process.env.WORKBENCH_SCREENSHOT_DELAY ?? 2500)),
     );
   }
