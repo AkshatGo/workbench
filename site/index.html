@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workbench: build with AI agents and understand every step</title>
+<meta name="description" content="A desktop workspace where AI agents propose each change as a step card you accept, edit or write yourself. Build Map, Cleanup, Ship, Idea Room and Recap in one place.">
+<meta property="og:title" content="Workbench">
+<meta property="og:description" content="Build with AI agents and understand every step.">
+<meta property="og:image" content="media/demo-poster.png">
+<link rel="icon" href="media/icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#"><img src="media/icon.png" alt="" width="28" height="28"> Workbench</a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#how">How it works</a>
+    <a href="demo/">Live demo</a>
+    <a href="https://github.com/AkshatGo/workbench">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <p class="label">A developer workspace · Electron · TypeScript</p>
+  <h1>Build with AI agents.<br><span class="mine">Understand every step.</span></h1>
+  <p class="lede">Most AI coding tools write 400 lines and ask you to click approve. Workbench shows each change as a <span class="agent">step card</span> on a live map of your project. You accept it, edit it, ask about it, or write it yourself. Every accepted step is a git commit you can undo.</p>
+  <div class="cta">
+    <a class="btn primary" href="demo/">Try it in your browser →</a>
+    <a class="btn" href="https://github.com/AkshatGo/workbench/releases/latest">Download for Mac, Windows, Linux</a>
+  </div>
+  <p class="small">The live demo runs the real interface with a sample project. Nothing to install, no sign-in.</p>
+</section>
+
+<section class="video">
+  <video src="media/demo.mp4" poster="media/demo-poster.png" controls muted loop playsinline preload="metadata"></video>
+  <p class="caption"><span class="label">fig. 1</span> A task becomes step cards on the map; accepted steps land as one commit. Then Cleanup, Ship, Recap and the Idea Room.</p>
+</section>
+
+<section id="features">
+  <p class="label">What is in it</p>
+  <h2>Six modules around one loop</h2>
+  <div class="grid">
+    <article><span class="num">01</span><h3>Step cards</h3><p>Every agent action passes one permission gate: allowed, carded or blocked. Cards show the why, the files, the risk and the diff. Three modes: Pilot for speed, Pair to review, Learn to write the key parts yourself.</p></article>
+    <article><span class="num">02</span><h3>Build Map</h3><p>Your project drawn from the code with tree-sitter: pages, API routes, tables, AI and deploy for Next.js, Express, FastAPI and Flask. The box the agent is touching lights up.</p></article>
+    <article><span class="num">03</span><h3>Cleanup</h3><p>Finds unused files, packages and code, copy-paste, debug leftovers and abandoned AI attempts. Fixes run on a separate branch and merge only if your own tests pass.</p></article>
+    <article><span class="num">04</span><h3>Ship</h3><p>Connect GitHub, Neon, Vercel or Render. Each cloud step is a card with its cost and how to undo it. A Ship check catches committed secrets, missing env and failing builds before you deploy.</p></article>
+    <article><span class="num">05</span><h3>Idea Room</h3><p>A 20-minute flow from a vague idea to a scored choice and a brief with a timed first slice. Works without a model: you score and write.</p></article>
+    <article><span class="num">06</span><h3>Recap</h3><p>After a session: what changed on the map, the decisions you made, and a few questions about the code that just landed. Concepts you know are never asked again.</p></article>
+  </div>
+</section>
+
+<section class="shots">
+  <figure><img src="screenshots/cleanup-paper.png" alt="Cleanup screen: findings with evidence and safe fixes pre-selected" loading="lazy"><figcaption><span class="label">fig. 2</span> Cleanup: each finding says why, and what could make it wrong.</figcaption></figure>
+  <figure><img src="screenshots/ship-paper.png" alt="Ship screen: accounts, cloud steps, env table, Ship check and design lint" loading="lazy"><figcaption><span class="label">fig. 3</span> Ship: env values are never shown, only where each key is set.</figcaption></figure>
+  <figure><img src="screenshots/recap-ink.png" alt="Recap in the dark theme: map changes and questions" loading="lazy"><figcaption><span class="label">fig. 4</span> Recap, Ink theme.</figcaption></figure>
+  <figure><img src="screenshots/idea-room-paper.png" alt="Idea Room: ideas scored on value and effort" loading="lazy"><figcaption><span class="label">fig. 5</span> Idea Room: you can change every score.</figcaption></figure>
+</section>
+
+<section id="how">
+  <p class="label">Engineering</p>
+  <h2>How it works</h2>
+  <div class="two">
+    <div>
+      <h3>Works with any agent</h3>
+      <p>The built-in Claude agent (Agent SDK) is gated on every tool call. Claude Code, Codex, Gemini CLI, Aider, OpenCode or your own CLI run in a throwaway git worktree, and their diff comes back file by file as cards.</p>
+      <h3>Secrets never reach a model</h3>
+      <p>Model traffic passes a local redaction hop, so file contents and command output lose API keys and <code>.env</code> values before they leave the computer. A test plants secrets across a project and checks that none are sent.</p>
+      <h3>Safe by default</h3>
+      <p>The policy fails closed: no shell chaining, no reading <code>.env</code>, no <code>sudo</code>. Cloud, delete and install steps are always high-risk cards. The UI runs sandboxed and never holds a key.</p>
+    </div>
+    <pre class="diagram" aria-label="Architecture diagram">
++------------- renderer (React, sandboxed) -------------+
+|  Build Map . step cards . Cleanup . Ship . Recap      |
++---------------------------+---------------------------+
+                            |  IPC (no keys, no Node)
++---------------------------v---------------------------+
+|  main process: WorkbenchService                       |
+|  gate + policy -- agents -- redaction hop --> model   |
+|  git checkpoints   map   cleanup   infra   coach      |
++--------+-------------------+-------------------+------+
+         |                   |                   |
+     your repo          OS keychain        your cloud accounts
+     (git)              (keys, tokens)     (GitHub, Neon, Vercel)</pre>
+  </div>
+  <ul class="facts">
+    <li><b>9</b> workspaces in a TypeScript monorepo</li>
+    <li><b>190</b> tests, CI on Linux, macOS and Windows</li>
+    <li><b>JS &amp; Python</b> projects supported</li>
+    <li><b>CLI</b> too: <code>wb run</code>, <code>wb clean</code>, <code>wb ship</code></li>
+  </ul>
+</section>
+
+<section class="end">
+  <h2>See it for yourself</h2>
+  <div class="cta">
+    <a class="btn primary" href="demo/">Open the live demo →</a>
+    <a class="btn" href="https://github.com/AkshatGo/workbench">Read the code on GitHub</a>
+  </div>
+  <p class="small">The installers are unsigned (a student project), so macOS and Windows ask once before the first launch. <a href="https://github.com/AkshatGo/workbench#install">How to open it.</a></p>
+</section>
+</main>
+
+<footer>
+  <span class="label">Workbench</span> · A portfolio project by <a href="https://github.com/AkshatGo">AkshatGo</a> · Built with Electron, React, tree-sitter and the Claude Agent SDK
+</footer>
+</body>
+</html>

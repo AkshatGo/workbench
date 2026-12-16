@@ -1,12 +1,71 @@
 # Workbench
 
-A developer workspace where you build with AI and still understand every line that lands in your project.
+**Build with AI agents. Understand every step.**
 
-Workbench sits on top of your own repo and your own accounts. It works with **any coding agent**: its built-in Claude agent, or the CLI you already use (Claude Code, Codex, Gemini CLI, Aider, OpenCode, or your own command). Whatever the agent, every change shows up as a **step card** you accept or reject, every accepted step is a **git checkpoint** you can undo, and secrets never reach a model.
+Workbench is a desktop workspace where an AI agent proposes each change as a **step card** on a live map of your project. You accept it, edit it, ask about it, or write it yourself. Every accepted step is a git commit you can undo, and secrets never reach a model. It works with its built-in Claude agent or the agent CLI you already use (Claude Code, Codex, Gemini CLI, Aider, OpenCode, or your own).
 
-> Status: **Stage 4 (Idea Room, Recap, Sprint mode)** of the [plan](https://claude.ai/artifact/6sRX4srBsrK2ESDEGVHbya): the `wb` CLI and the desktop app cover the whole loop, from "I don't know what to build" to a deployed first slice and a recap of what you learned.
+**[Try the live demo in your browser](https://workbench-demo.vercel.app/demo/)** (the real interface on a sample project, nothing to install) · **[Download](https://github.com/AkshatGo/workbench/releases/latest)** for macOS, Windows and Linux · [Landing page](https://workbench-demo.vercel.app)
 
-![Workbench workspace: the Build Map in the middle, the agent's next step as a card on the right](docs/screenshots/workspace-paper.png)
+![Workbench demo: a task becomes step cards on the Build Map, then Cleanup, Ship, Recap and the Idea Room](docs/media/demo.gif)
+
+*A student portfolio project: designed and built solo with AI coding help, in TypeScript, as a nine-workspace monorepo with about 190 tests running on Linux, macOS and Windows.*
+
+## Why
+
+Most AI coding tools write a few hundred lines and ask you to click approve. When it breaks, or someone asks how it works, you cannot answer. Developers also lose hours to scattered tooling (database here, deploy there, keys everywhere), to vague ideas with no first step, and to repos full of AI leftovers. Workbench puts all of that in one place and keeps you in charge of every change.
+
+## Architecture
+
+```
++------------- renderer (React, sandboxed) -------------+
+|  Build Map . step cards . Cleanup . Ship . Recap      |
++---------------------------+---------------------------+
+                            |  IPC (no keys, no Node)
++---------------------------v---------------------------+
+|  main process: WorkbenchService                       |
+|  gate + policy -- agents -- redaction hop --> model   |
+|  git checkpoints   map   cleanup   infra   coach      |
++--------+-------------------+-------------------+------+
+         |                   |                   |
+     your repo          OS keychain        your cloud accounts
+     (git)              (keys, tokens)     (GitHub, Neon, Vercel, Render)
+```
+
+* **One gate for every agent.** Each tool call is allowed, turned into a card, or blocked by a policy that fails closed (no shell chaining, no reading `.env`, no `sudo`; cloud, delete and install steps are always high-risk cards). CLI agents run in a throwaway git worktree and their diff comes back file by file.
+* **Secrets never reach a model.** Model traffic passes a local redaction hop that strips API keys and `.env` values from file contents and command output; a test plants secrets across a project and checks that none are sent.
+* **The map is computed, not guessed.** tree-sitter parses Next.js, Express, FastAPI and Flask projects into pages, routes, tables, AI providers and deploy targets.
+* **Cleanup is quarantined.** Fixes are applied on a separate branch and merged only if the project's own tests and build pass.
+* **The window holds no secrets.** The React UI runs sandboxed with context isolation; all logic lives in a tested Node service in the main process.
+
+More in [docs/architecture.md](docs/architecture.md).
+
+## Quick start
+
+```bash
+git clone https://github.com/AkshatGo/workbench && cd workbench
+npm install
+npm run build -w @workbench/desktop
+npx electron apps/desktop /path/to/any/git/repo     # or open one from the Home screen
+```
+
+Add an Anthropic API key in Settings for the built-in agent, or pick an agent CLI you already have at the top. To look around without a key: `npm run dev:web -w @workbench/desktop` and open `http://localhost:5173/#open,run`.
+
+## Install
+
+Download from [Releases](https://github.com/AkshatGo/workbench/releases/latest). The installers are unsigned (a student project without paid certificates), so the system asks once:
+
+* **macOS** (Apple Silicon): open the `.dmg`, drag Workbench to Applications. If macOS says the app is damaged or from an unidentified developer, run `xattr -cr /Applications/Workbench.app` once, then open it.
+* **Windows**: run the `.exe`; on the SmartScreen warning click *More info*, then *Run anyway*.
+* **Linux**: `chmod +x Workbench-*.AppImage` and run it, or `sudo apt install ./Workbench-*.deb`.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Cleanup](docs/screenshots/cleanup-paper.png) | ![Ship](docs/screenshots/ship-paper.png) |
+| **Cleanup**: findings with evidence, safe fixes pre-selected, applied behind your tests | **Ship**: accounts, cloud steps as cards, env table that never shows values |
+| ![Recap](docs/screenshots/recap-ink.png) | ![Idea Room](docs/screenshots/idea-room-paper.png) |
+| **Recap** (Ink theme): what changed and questions about it | **Idea Room**: from five vague ideas to a brief with a first slice |
 
 ## What works now
 
@@ -105,7 +164,7 @@ Add your own agent in `~/.workbench/config.json`:
 { "agent": "codex", "agents": { "my-agent": "my-agent --prompt {task}" } }
 ```
 
-## Installers
+## Building installers
 
 ```bash
 npm run package -w @workbench/desktop             # installers for this OS into apps/desktop/release
