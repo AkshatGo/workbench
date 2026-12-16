@@ -2,8 +2,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, type IpcMainInvokeEvent } from "electron";
 import { CHANNELS, EVENT_CHANNEL, type Channel, type UiEvent } from "../shared/api.ts";
+import electronUpdater from "electron-updater";
 import { safeStorageKeys } from "./safe-keys.ts";
 import { WorkbenchService } from "./service.ts";
+
+/** Set at build time for release builds; empty means opted-in crash reports stay on this computer. */
+declare const __CRASH_URL__: string;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.join(here, "renderer", "index.html");
@@ -18,6 +22,11 @@ else app.enableSandbox();
 if (process.env.WORKBENCH_SCREENSHOT) app.disableHardwareAcceleration();
 
 function createWindow(service: WorkbenchService) {
+  // A window that dies is recorded (scrubbed) and brought back, so a renderer bug costs a reload, not the session.
+  const relaunch = (reason: string) => {
+    service.crashes.record("window", new Error(`The window stopped (${reason}).`));
+    if (win && !win.isDestroyed()) win.reload();
+  };
   win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -42,6 +51,8 @@ function createWindow(service: WorkbenchService) {
     if (/^https:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+  win.webContents.on("render-process-gone", (_e, d) => d.reason !== "clean-exit" && relaunch(d.reason));
+  win.webContents.on("unresponsive", () => service.crashes.record("window", new Error("The window stopped responding.")));
   void win.loadFile(RENDERER);
   win.on("closed", () => {
     void service.stopSession();
@@ -63,7 +74,30 @@ app.whenReady().then(async () => {
 
   const dataDir = app.getPath("userData");
   const emit = (e: UiEvent) => win?.webContents.send(EVENT_CHANNEL, e);
-  const service = new WorkbenchService({ dataDir, keys: await safeStorageKeys(dataDir), emit });
+  const service = new WorkbenchService({
+    dataDir,
+    keys: await safeStorageKeys(dataDir),
+    emit,
+    version: app.getVersion(),
+    // Only an installed app updates itself; a development build never does.
+    updater: app.isPackaged ? electronUpdater.autoUpdater : null,
+    crashEndpoint: typeof __CRASH_URL__ === "string" && __CRASH_URL__ ? __CRASH_URL__ : null,
+  });
+  process.on("uncaughtException", (e) => {
+    console.error(e);
+    service.crashes.record("main", e);
+  });
+  process.on("unhandledRejection", (e) => {
+    console.error(e);
+    service.crashes.record("main", e);
+  });
+  app.on("child-process-gone", (_e, d) => {
+    if (d.reason !== "clean-exit" && d.reason !== "killed") service.crashes.record("child", new Error(`${d.type} process stopped (${d.reason}, exit ${d.exitCode}).`));
+  });
+  app.on("before-quit", () => {
+    service.updates.stop();
+    service.dispose();
+  });
 
   const handlers: Record<Channel, (...args: any[]) => Promise<unknown>> = {
     pickProject: async () => {
@@ -124,6 +158,18 @@ app.whenReady().then(async () => {
     sprintStop: () => service.sprintStop(),
     sprintCut: (t) => service.sprintCut(t),
     writeReadme: () => service.writeReadme(),
+    doctor: (fresh) => service.doctor(fresh === true),
+    doctorFix: (id) => service.doctorFix(id),
+    appInfo: async () => service.appInfo(),
+    updateStatus: async () => service.updates.get(),
+    updateCheck: () => service.updates.check(),
+    updateDownload: () => service.updates.download(),
+    updateInstall: async () => service.updates.install(),
+    crashList: async () => service.crashes.list(),
+    crashRemove: async (id) => service.crashes.remove(String(id)),
+    crashClear: async () => service.crashes.clear(),
+    crashSend: () => service.crashes.flush(),
+    reportError: (m, st) => service.reportError(m, st),
     settings: () => service.settings(),
     saveSettings: (p) => service.saveSettings(p),
   };
@@ -138,7 +184,10 @@ app.whenReady().then(async () => {
   const arg = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && a !== ".");
   const opening = arg ? service.openProject(path.resolve(arg)).catch((e) => console.error(`Could not open ${arg}: ${e.message}`)) : Promise.resolve();
 
-  void opening.then(() => createWindow(service));
+  void opening.then(() => {
+    createWindow(service);
+    if (!process.env.WORKBENCH_SCREENSHOT) setTimeout(() => void service.updates.start(), 10_000);
+  });
 
   // Smoke test hook: WORKBENCH_SCREENSHOT=out.png renders the window, saves it and quits.
   const shot = process.env.WORKBENCH_SCREENSHOT;

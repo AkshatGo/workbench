@@ -22,6 +22,9 @@ Workbench sits on top of your own repo and your own accounts. It works with **an
 | Build Map | tree-sitter maps of Next.js (app and pages router), Express, FastAPI and Flask: pages (including server-rendered templates and static folders), API routes with methods and prefixes (blueprints, `add_url_rule`, routers), Drizzle/Prisma/SQLAlchemy/Flask-SQLAlchemy/SQLModel tables and Mongoose/Sequelize models, LLM providers, services and deploy targets, with the edges between them. Boxes the brief plans but the code lacks are drawn dashed. Unknown projects get an honest folder-level map marked `partial`. |
 | Idea Room | A timeboxed 20-minute flow, not a chat: your hours, skills and stack, up to three ideas scored on value and effort (you can change any score, and you pick), then a brief: who it is for, the first slice as timed steps, out of scope and three kill questions. Saved as `BRIEF.md` through a card, or as a new project folder. In an existing repo it asks what to build next from the Build Map. Works without a model too: you score and write it. |
 | Recap | After a session: what changed on the map, the decisions you made, and two or three questions about the code that just landed, with the answer key kept out of the UI until you answer. A concept you answer right twice is never asked again. Notes go to `NOTES.md` as one step. The diff is redacted before it reaches the model. |
+| Toolchain doctor | Before a session: git (and long paths on Windows), your name on commits, the Node version the project asks for, its package manager, installed packages, uv and the Python env, and folder problems on Windows (OneDrive, spaces, non-ASCII, long paths). Each problem comes with a fix that runs through a Setup card (always high risk), using winget or Homebrew, never sudo. `wb doctor [--fix]`. |
+| Installers and updates | Signed installers for macOS (dmg, notarized), Windows (NSIS, per-user) and Linux (AppImage, deb) from one release workflow. Updates are yours to choose: *ask* (default) checks and waits for your click to download and restart, *automatic* installs on quit, *off* never checks. A running step is never cut off. |
+| Crash reports | Off by default. Crashes are saved on your computer with secrets, paths, user names and URL credentials removed; you can read each one, exactly as it would be sent, and delete it. Sending only happens if you turn it on. |
 | Sprint mode | A setting for a deadline: a timer, a scope cutter that keeps 30% for deploy and fixes and drops nice-to-haves first, questions off unless you keep them, keep-warm pings so a sleeping free host answers fast for the demo, and a README with the Build Map as its architecture diagram. |
 
 ## Desktop app
@@ -42,6 +45,8 @@ npx electron apps/desktop /path/to/your/repo     # or open a repo from the Home 
 * **Recap** (loop icon, marked when a session finishes): map changes, commits, your decisions, and questions you answer with 1–3 or skip with S; then *Save to NOTES.md*.
 * **Sprint** (top bar): a timer pill, amber in the last hour; the panel shows the scope cut, keep-warm status and *Write README*.
 * **Ship** also chooses the host (Vercel or Render) until one is linked.
+* **Toolchain**: a banner over the map when the project will not run on this computer, with one-click fixes through Setup cards; the full list is on Home.
+* **Settings** also hold updates (ask, automatic, off, with the current version and a restart button) and crash reports (each one readable before anything is sent). An update waiting shows as a pill in the top bar.
 * **Paper** and **Ink** themes, compact or comfortable density, your Anthropic key encrypted by the OS keychain (Electron `safeStorage`), and a per-session budget.
 
 Preview the UI in a browser with sample data: `npm run dev:web -w @workbench/desktop`, then open `http://localhost:5173/#open,run` (or `#open,clean` for Cleanup, `#open,ship` for Ship, `#idea` and `#open,brief` for the Idea Room, `#open,recap`, `#open,sprint,sprintpanel,planned` for Sprint mode).
@@ -98,6 +103,18 @@ Add your own agent in `~/.workbench/config.json`:
 { "agent": "codex", "agents": { "my-agent": "my-agent --prompt {task}" } }
 ```
 
+## Installers
+
+```bash
+npm run package -w @workbench/desktop             # installers for this OS into apps/desktop/release
+npm run package -w @workbench/desktop -- --dir    # unpacked app only, quick check
+npm run smoke -w @workbench/desktop -- --packaged # launch the unpacked app on a sample repo
+```
+
+Pushing a tag `v<version>` (the version in `apps/desktop/package.json`) runs `.github/workflows/release.yml` on all three systems and uploads the installers and update feed to a **draft** GitHub Release; publish the draft once they check out, and installed apps see the update. Without signing secrets the installers are unsigned and macOS and Windows warn on first run. Secrets the workflow reads: `CSC_LINK`, `CSC_KEY_PASSWORD` (Apple Developer ID certificate, or a Windows PFX), `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` (notarizing), or `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` with variables `WB_AZURE_ENDPOINT`, `WB_AZURE_ACCOUNT`, `WB_AZURE_PROFILE` (Azure Trusted Signing). Variables `WB_RELEASES_REPO` (a public repo for releases, since the update feed must be readable without a token) and `WB_CRASH_URL` (crash endpoint; unset keeps reports local) are optional.
+
+The app ships unpacked (no asar) because agents and analyzers run as child processes from its folder. The Claude agent's native binary is most of the size (about 300 MB).
+
 ## Layout
 
 ```
@@ -115,8 +132,8 @@ docs/           architecture notes
 ## Development
 
 ```bash
-npm test          # vitest, about 90 tests (core, map, cleanup, CLI, desktop backend and UI)
+npm test          # vitest, about 170 tests (core, map, cleanup, infra, coach, CLI, desktop backend and UI)
 npm run typecheck
 ```
 
-CI runs both on Ubuntu, macOS and Windows (with uv for the Python analyzers), builds the desktop app, and on Linux launches the real Electron window on a sample repo.
+CI runs both on Ubuntu, macOS and Windows (with uv for the Python analyzers), builds the desktop app, and on Linux launches the real Electron window on a sample repo. The release workflow does the same with the packaged app.

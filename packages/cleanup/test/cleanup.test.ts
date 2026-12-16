@@ -194,3 +194,10 @@ describe("quarantine", () => {
     expect(existsSync(path.join(dir, "app/utils_v2.py"))).toBe(false);
   });
 });
+describe("running JS tools inside the desktop app", () => {
+  it("runs Electron as plain Node, so developers need no Node install for Cleanup", async () => {
+    const { nodeRunner } = await import("../src/run.ts");
+    expect(nodeRunner({ PATH: "/bin" }, { ...process.versions, electron: "45.7.0" } as NodeJS.ProcessVersions).env).toMatchObject({ ELECTRON_RUN_AS_NODE: "1", PATH: "/bin" });
+    expect(nodeRunner({ PATH: "/bin" }, { node: "22.0.0" } as NodeJS.ProcessVersions).env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+});

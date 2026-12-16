@@ -1486,3 +1486,126 @@ h3 {
 .ship .row .seg {
   flex-shrink: 0;
 }
+
+/* ---------- toolchain doctor ---------- */
+.doctor-banner {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border: var(--hair) solid var(--warn);
+  background: var(--surface);
+  font-size: var(--fs-s);
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.doctor-banner.fail {
+  border-color: var(--fail);
+}
+.doctor-banner.fail .mono {
+  color: var(--fail);
+}
+.doctor-banner.warn .mono {
+  color: var(--warn);
+}
+.doctor-banner .go {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.doctor-sheet {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  z-index: 6;
+  border: var(--hair) solid var(--rule-strong);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.doctor-sheet > header,
+.panel.doctor > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: var(--hair) solid var(--rule);
+}
+.doctor-sheet .content,
+.panel.doctor .content {
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.doctor .shipitem,
+.doctor-sheet .shipitem {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+}
+.doctor .title,
+.doctor-sheet .title {
+  font-weight: 500;
+}
+.doctor .evidence,
+.doctor-sheet .evidence {
+  font-size: var(--fs-s);
+  color: var(--ink-2);
+}
+pre.manual {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  border: var(--hair) dashed var(--rule-strong);
+  background: var(--bg);
+}
+.shipitem.ok > i {
+  color: var(--mine);
+}
+
+/* ---------- updates and crash reports ---------- */
+.update-pill {
+  margin-right: 8px;
+}
+.update-pill .label {
+  font-size: 10px;
+}
+.update-row.error .grow {
+  color: var(--fail);
+}
+.update-row progress {
+  width: 120px;
+  accent-color: var(--ink);
+}
+.crash-list {
+  border: var(--hair) solid var(--rule);
+}
+.crash-list .list-row {
+  padding: 6px 8px;
+  border-bottom: 0;
+}
+.crash + .crash,
+.crash-list > .list-row {
+  border-top: var(--hair) dashed var(--rule);
+}
+.crash-msg {
+  font-size: 12px;
+  padding: 0 8px 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+pre.crash-json {
+  margin: 0 8px 8px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+}

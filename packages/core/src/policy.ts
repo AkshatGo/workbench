@@ -79,6 +79,8 @@ export function evaluate(call: ToolCall, opts: PolicyOptions): GateDecision {
   if (NETWORK_TOOLS.has(tool)) return ask("medium", "reaches the internet");
   // Workbench's own cloud steps (create a database, a repo, a host project; deploy). Always a card, never auto-accepted.
   if (tool === "Provision" || tool === "Deploy") return ask("high", tool === "Deploy" ? "puts this version live for your users" : "creates or changes resources in your cloud accounts");
+  // Workbench's toolchain doctor: installs software or changes settings on this computer. Always a card.
+  if (tool === "Setup") return ask("high", "installs software or changes settings on your computer");
   if (tool.startsWith("mcp__")) return ask("high", "calls an external tool server, which may change cloud state");
   if (tool === "Task" || tool === "Agent") return ask("medium", "starts a sub-agent; its own tool calls still pass this gate");
   return ask("medium", `unknown tool "${tool}"; Workbench asks before anything it does not recognise`);

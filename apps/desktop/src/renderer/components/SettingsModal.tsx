@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { Settings } from "../../shared/api.ts";
+import type { Settings, UpdateStatus } from "../../shared/api.ts";
 import { wb } from "../api.ts";
 import { IconClose } from "./Icons.tsx";
+import { CrashSection, UpdatesSection } from "./Release.tsx";
 
 interface Props {
   settings: Settings;
@@ -9,9 +10,10 @@ interface Props {
   onSettings: (s: Settings) => void;
   onKey: (k: { set: boolean; hint?: string; backend: string }) => void;
   onClose: () => void;
+  update?: UpdateStatus | null;
 }
 
-export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose }: Props) {
+export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose, update = null }: Props) {
   const [key, setKey] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const save = async (p: Partial<Settings>) => onSettings(await wb.saveSettings(p));
@@ -115,6 +117,8 @@ export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose }:
             />
           </div>
         </section>
+        <UpdatesSection settings={settings} status={update} save={save} />
+        <CrashSection settings={settings} save={save} />
       </div>
     </div>
   );

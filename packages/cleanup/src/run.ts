@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { runCommand } from "@workbench/core";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -10,15 +10,22 @@ export interface RunResult {
   missing?: boolean;
 }
 
-/** Run a program without a shell. Never throws: tools that fail become "skipped" notes. */
-export function run(bin: string, args: string[], cwd: string, timeoutMs = 180_000, env?: NodeJS.ProcessEnv, shell = false): Promise<RunResult> {
-  return new Promise((resolve) => {
-    execFile(bin, args, { cwd, timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: env ?? process.env, windowsHide: true, shell }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
-      if (e && e.code === "ENOENT") return resolve({ code: 127, stdout: "", stderr: String(e.message), missing: true });
-      resolve({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
+/**
+ * Run a program without a shell (cross-spawn handles Windows .cmd shims such as
+ * npm and pnpm). Never throws: tools that fail become "skipped" notes.
+ */
+export async function run(bin: string, args: string[], cwd: string, timeoutMs = 180_000, env?: NodeJS.ProcessEnv): Promise<RunResult> {
+  const r = await runCommand(bin, args, { cwd, timeoutMs, env: env ?? process.env });
+  return { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.missing ? { missing: true } : {}) };
+}
+
+/**
+ * How to run a JS tool's CLI with Node. Inside the packaged desktop app,
+ * process.execPath is the Electron binary: ELECTRON_RUN_AS_NODE makes it plain
+ * Node, so developers need no Node install of their own for Cleanup.
+ */
+export function nodeRunner(base: NodeJS.ProcessEnv = process.env, versions: NodeJS.ProcessVersions = process.versions): { bin: string; env: NodeJS.ProcessEnv } {
+  return versions.electron ? { bin: process.execPath, env: { ...base, ELECTRON_RUN_AS_NODE: "1" } } : { bin: process.execPath, env: base };
 }
 
 const require = createRequire(import.meta.url);

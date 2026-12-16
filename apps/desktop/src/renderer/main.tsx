@@ -8,6 +8,9 @@ import "./styles/app.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { catchRendererErrors } from "./components/Release.tsx";
+
+catchRendererErrors();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import {
   agentRegistry,
+  applyDoctorFix,
+  doctor,
   claudeCodeHook,
   evaluateCommand,
   findAgent,
@@ -122,6 +124,14 @@ program
   .action(async (taskWords: string[], o: { agent?: string; dir: string; budget: string; model?: string; acceptLow?: boolean; mode?: string }) => {
     const task = taskWords.join(" ");
     const root = await projectRoot(o.dir);
+    const health = await doctor(root);
+    if (health.blocked) {
+      for (const i of health.items.filter((x) => x.blocks && x.status === "fail")) console.error(c.fail(i.detail));
+      console.error("Run wb doctor to see how to fix it.");
+      process.exit(2);
+    }
+    const fails = health.items.filter((i) => i.status === "fail");
+    if (fails.length) console.log(c.warn(`Setup: ${fails.map((i) => i.title).join(", ")} need fixing, so checks may not run. wb doctor --fix`));
     const list = await agents();
     const id = o.agent ?? readConfig().agent ?? "claude-sdk";
     const agent = findAgent(list, id);
@@ -277,6 +287,42 @@ const printShip = (i: ShipItem) => {
   console.log(`${SHIP_MARK[i.status]} ${i.title.padEnd(38)} ${c.dim(i.detail)}`);
   if (i.fix && i.status !== "pass") console.log(`  ${" ".repeat(38)} ${i.status === "fail" ? c.fail("→") : c.warn("→")} ${i.fix}`);
 };
+
+program
+  .command("doctor")
+  .description("Check git, Node, the package manager, uv and Python for this project on this machine; --fix offers each fix as a card")
+  .option("--fix", "offer a fix for each problem, one card at a time")
+  .option("-C, --dir <dir>", "project folder (outside a repo, checks only the machine)", ".")
+  .action(async (o: { fix?: boolean; dir: string }) => {
+    const abs = path.resolve(o.dir);
+    const root = (await isRepo(abs).catch(() => false)) ? await repoRoot(abs) : null;
+    const mark = { ok: c.mine("✓"), warn: c.warn("!"), fail: c.fail("✗"), skip: c.dim("–") } as const;
+    const print = (r: Awaited<ReturnType<typeof doctor>>) => {
+      for (const i of r.items) {
+        console.log(`${mark[i.status]} ${i.title.padEnd(26)} ${c.dim(i.detail)}`);
+        if (i.status !== "ok" && i.fix && !o.fix) console.log(`  ${" ".repeat(26)} ${c.dim("→")} ${i.fix.kind === "command" ? i.fix.commands.map((x) => x.join(" ")).join(" && ") : i.fix.text.replace(/\n/g, " ; ")}`);
+      }
+    };
+    let report = await doctor(root);
+    print(report);
+    if (o.fix) {
+      const approver = new TerminalApprover();
+      for (const item of report.items.filter((i) => i.status !== "ok" && i.fix)) {
+        if (item.fix!.kind === "manual") {
+          console.log(`\n${c.warn(item.title)}: do this yourself:\n${item.fix!.text}${item.fix!.url ? `\n${item.fix!.url}` : ""}`);
+          continue;
+        }
+        const r = await applyDoctorFix(root, item, { approver, onData: (stream, t) => (stream === "stderr" ? process.stderr : process.stdout).write(c.dim(t)) });
+        console.log(r.ok ? `${c.mine("✓")} ${r.message}` : `${c.fail("✗")} ${r.message}`);
+      }
+      report = await doctor(root);
+      console.log("");
+      print(report);
+    }
+    const fails = report.items.filter((i) => i.status === "fail").length;
+    console.log(`\n${fails ? c.fail(`${fails} to fix.`) + (o.fix ? "" : " Run wb doctor --fix to fix them with a card each.") : c.mine("Ready.")}`);
+    process.exitCode = fails ? 1 : 0;
+  });
 
 program
   .command("infra")

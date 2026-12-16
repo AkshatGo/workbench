@@ -10,6 +10,13 @@ describe("secrets", () => {
     expect(isSecretFile("apps/web/.env.local")).toBe(true);
     expect(isSecretFile("C:\\proj\\.env")).toBe(true);
     expect(isSecretFile(".env.example")).toBe(false);
+    // Names Windows opens as .env: trailing dots and spaces, alternate data streams, any case.
+    expect(isSecretFile(".env.")).toBe(true);
+    expect(isSecretFile(".env ")).toBe(true);
+    expect(isSecretFile(".env::$DATA")).toBe(true);
+    expect(isSecretFile("C:\\proj\\.ENV.LOCAL:stream")).toBe(true);
+    expect(isSecretFile("keys\\server.pem. ")).toBe(true);
+    expect(isSecretFile("C:\\proj\\src\\env.ts")).toBe(false);
     expect(isSecretFile("src/env.ts")).toBe(false);
   });
 

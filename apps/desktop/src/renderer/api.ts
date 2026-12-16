@@ -1,4 +1,4 @@
-import type { AgentStatus, CardAnswer, DesignFinding, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
+import type { AgentStatus, CardAnswer, CrashReport, DesignFinding, DoctorItem, DoctorReport, UpdateStatus, Finding, InfraStatus, Meter, ProviderId, QuarantineResult, ScanResult, Settings, ShipItem, ShipReport, StepCard, TimelineItem, UiEvent, WorkbenchApi } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import mock from "./mock-data.json";
 import { mockCoach, mockSetHost } from "./mock-coach.ts";
@@ -159,6 +159,24 @@ export function mockApi(): WorkbenchApi {
     { rule: "ai-gradient", severity: "warn", file: "src/app/page.tsx", line: 6, message: "Indigo-to-purple gradient: the default look of generated apps.", fix: "Use one brand colour, flat, and save gradients for something that means something. A Workbench theme gives you a palette." },
     { rule: "default-font", severity: "warn", file: "src/app/layout.tsx", line: 2, message: "Only a default sans font (Inter, Arial or the system font).", fix: "Pair a display face for headings with a readable body face; every Workbench theme does." },
   ];
+  let update: UpdateStatus = hash.includes("update") ? { state: "ready", version: "0.5.1" } : { state: "current", checkedAt: new Date().toISOString() };
+  let crashes: CrashReport[] = [
+    { id: "8f0c2a4e-1b7d-4c3a-9e2f-5a6b7c8d9e0f", at: "2026-12-16T15:41:07.000Z", version: "0.5.0", platform: "win32", arch: "x64", where: "renderer", message: "Cannot read properties of undefined (reading 'boxes')", stack: "TypeError: Cannot read properties of undefined (reading 'boxes')\n    at layoutMap (~/AppData/Local/Programs/Workbench/resources/app/dist/renderer/assets/index.js:1:20431)\n    at MapCanvas (~/AppData/Local/Programs/Workbench/resources/app/dist/renderer/assets/index.js:1:23880)", sent: false },
+  ];
+  // Toolchain doctor for the sample machine: Windows-like, packages not installed yet.
+  const fixed = new Set<string>(hash.includes("healthy") ? ["js-deps", "git-longpaths", "uv"] : []);
+  const doctorReport = (): DoctorReport => {
+    const items: DoctorItem[] = [
+      { id: "git", title: "git", status: "ok", detail: "git 2.47.1" },
+      { id: "git-identity", title: "Your name on commits", status: "ok", detail: "Dev <dev@example.com>" },
+      fixed.has("git-longpaths") ? { id: "git-longpaths", title: "Long file paths", status: "ok", detail: "git handles paths over 260 characters." } : { id: "git-longpaths", title: "Long file paths", status: "warn", detail: "Windows limits paths to 260 characters; deep node_modules and Python packages can fail to check out.", fix: { kind: "command", title: "Let git use long paths", what: "Sets core.longpaths in your global git config.", commands: [["git", "config", "--global", "core.longpaths", "true"]], cwd: "home" } },
+      { id: "node", title: "Node.js", status: "ok", detail: "Node v22.12.0" },
+      fixed.has("js-deps") ? { id: "js-deps", title: "JavaScript packages", status: "ok", detail: "Installed." } : { id: "js-deps", title: "JavaScript packages", status: "fail", detail: "node_modules is missing: nothing will run until packages are installed.", fix: { kind: "command", title: "Install packages (npm install)", what: "Installs this project's packages from its lockfile.", commands: [["npm", "install"]], cwd: "project" } },
+      fixed.has("uv") ? { id: "uv", title: "uv", status: "ok", detail: "Installed." } : { id: "uv", title: "uv", status: "warn", detail: "uv is not installed. Python projects and Cleanup's Python checks need it.", fix: { kind: "command", title: "Install uv", what: "Install with winget (Windows' package manager). Restart Workbench afterwards so it sees the new PATH.", commands: [["winget", "install", "--id", "astral-sh.uv", "-e", "--accept-source-agreements", "--accept-package-agreements"]], cwd: "home" } },
+    ];
+    return { platform: "win32", items, ok: !items.some((i) => i.status === "fail"), blocked: false, ms: 140 };
+  };
+
   /** Show one of Workbench's own cards in the step stack and wait for the answer. */
   const ownCard = async (over: Partial<StepCard>): Promise<CardAnswer> => {
     const c = card({ tool: "Provision", risk: "high", reason: "creates or changes resources in your cloud accounts", ...over });
@@ -381,6 +399,60 @@ export function mockApi(): WorkbenchApi {
       const a = await ownCard({ tool: "Write", risk: "low", reason: "changes a file", title: "Write src/app/theme.css", what: `Add the ${id} theme tokens`, files: ["src/app/theme.css"] });
       return a.kind === "accept" ? { ok: true, path: "src/app/theme.css", message: 'Wrote src/app/theme.css. Import it once in your root layout: import "./theme.css";' } : { ok: false, message: "Not applied." };
     },
+    async doctor() {
+      return doctorReport();
+    },
+    async doctorFix(id) {
+      const item = doctorReport().items.find((i) => i.id === id);
+      if (!item?.fix || item.fix.kind !== "command") return { ok: false, message: item?.fix?.kind === "manual" ? item.fix.text : "Nothing to fix there.", report: doctorReport() };
+      const a = await ownCard({ tool: "Setup", title: item.fix.title, what: item.fix.what, reason: "installs software or changes settings on your computer", preview: item.fix.commands.map((c) => `$ ${c.join(" ")}`).join("\n") });
+      if (a.kind !== "accept") return { ok: false, message: "Skipped.", report: doctorReport() };
+      await sleep(600);
+      fixed.add(id);
+      return { ok: true, message: `${item.fix.title}: done.`, report: doctorReport() };
+    },
+    async appInfo() {
+      return { version: "0.5.0", platform: "win32", packaged: true, crashServer: false };
+    },
+    async updateStatus() {
+      return update;
+    },
+    async updateCheck() {
+      update = { state: "checking" };
+      emit({ type: "update", status: update });
+      await sleep(300);
+      update = { state: "available", version: "0.5.1", notes: "Faster Build Map on large repos.\nFixes the Recap skip key on Windows.", checkedAt: new Date().toISOString() };
+      emit({ type: "update", status: update });
+      return update;
+    },
+    async updateDownload() {
+      for (const percent of [20, 60, 100]) {
+        update = { state: "downloading", version: "0.5.1", percent };
+        emit({ type: "update", status: update });
+        await sleep(200);
+      }
+      update = { state: "ready", version: "0.5.1" };
+      emit({ type: "update", status: update });
+      return update;
+    },
+    async updateInstall() {
+      return update;
+    },
+    async crashList() {
+      return crashes;
+    },
+    async crashRemove(id) {
+      crashes = crashes.filter((c) => c.id !== id);
+      return crashes;
+    },
+    async crashClear() {
+      crashes = [];
+      return crashes;
+    },
+    async crashSend() {
+      return settings.crashReports ? { sent: 0, reason: "This build has no crash server yet; reports stay on this computer." } : { sent: 0, reason: "Crash reports are off." };
+    },
+    async reportError() {},
     async settings() {
       return settings;
     },

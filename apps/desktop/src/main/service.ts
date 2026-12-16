@@ -24,7 +24,10 @@ import {
   type CardAnswer,
   type KeyStore,
 } from "@workbench/core";
+import { applyDoctorFix, doctor, runCommand, type DoctorDeps, type DoctorReport } from "@workbench/core";
 import { buildMap, type BuildMap } from "@workbench/map";
+import { CrashReports } from "./crash.ts";
+import { UpdateController, type Updater } from "./updates.ts";
 import { IgnoreStore, quarantine, scan, type QuarantineResult, type ScanResult } from "@workbench/cleanup";
 import { applyTheme, deploy, designLint, Infra, providerById, shipCheck, type DeployResult, type Fetch, type InfraStatus, type ProviderId, type ShipReport } from "@workbench/infra";
 import {
@@ -83,6 +86,15 @@ export interface ServiceDeps {
   fetch?: Fetch;
   /** Override the model the Idea Room and Recap use (tests). */
   model?: (apiKey: string | undefined) => Model | null;
+  /** Override how the toolchain doctor sees this machine, and how its fixes run (tests). */
+  doctor?: Partial<DoctorDeps>;
+  doctorRun?: typeof runCommand;
+  /** This build's version, and electron-updater when the app is installed (null in development). */
+  version?: string;
+  updater?: Updater | null;
+  /** Where opted-in crash reports go; null until Workbench's server exists. */
+  crashEndpoint?: string | null;
+  crashFetch?: ConstructorParameters<typeof CrashReports>[0]["fetch"];
   /** Override keep-warm pings (tests). */
   warmFetch?: (url: string, init?: { method?: string; signal?: AbortSignal }) => Promise<{ status: number }>;
 }
@@ -102,8 +114,40 @@ export class WorkbenchService {
   private room: IdeaRoomState | null = null;
   private lastRecap: { recap: Recap; results: AnswerResult[] } | null = null;
   private warm: Warm | null = null;
+  private doctorCache: { root: string | null; report: DoctorReport } | null = null;
+  readonly updates: UpdateController;
+  readonly crashes: CrashReports;
 
-  constructor(private deps: ServiceDeps) {}
+  constructor(private deps: ServiceDeps) {
+    this.updates = new UpdateController(deps.updater ?? null, {
+      version: deps.version ?? "0.0.0",
+      policy: async () => (await this.settings()).updates,
+      busy: () => !!this.session || this.cleaning || this.infraBusy,
+      emit: (status) => deps.emit({ type: "update", status }),
+    });
+    this.crashes = new CrashReports({
+      dir: path.join(deps.dataDir, "crashes"),
+      version: deps.version ?? "0.0.0",
+      endpoint: deps.crashEndpoint ?? null,
+      enabled: async () => (await this.settings()).crashReports,
+      projectRoot: () => this.root,
+      vault: () => this.crashVault,
+      fetch: deps.crashFetch,
+    });
+  }
+
+  /** Env values of the open project, so a crash report can never carry them. */
+  private crashVault: SecretVault | undefined;
+
+  appInfo() {
+    return { version: this.deps.version ?? "0.0.0", platform: process.platform, packaged: !!this.deps.updater, crashServer: !!this.deps.crashEndpoint };
+  }
+
+  async reportError(message: string, stack?: string): Promise<void> {
+    const e = new Error(String(message ?? "").slice(0, 1000));
+    e.stack = typeof stack === "string" ? stack.slice(0, 8000) : e.message;
+    this.crashes.record("renderer", e);
+  }
 
   // ---------- settings ----------
   private get settingsFile() {
@@ -131,6 +175,12 @@ export class WorkbenchService {
     if (!(await isRepo(dir))) throw new Error("This folder is not a git repository. Workbench needs git so every step can be undone: run `git init` and make a first commit.");
     if (this.session) throw new Error("Stop the current session before opening another project.");
     this.root = await repoRoot(dir);
+    this.doctorCache = null;
+    this.crashVault = new SecretVault();
+    for (const f of [".env", ".env.local", ".env.development", ".env.production"]) {
+      const p = path.join(this.root, f);
+      if (existsSync(p)) this.crashVault.addEnvFile(readFileSync(p, "utf8"));
+    }
     this.mapCache = null;
     this.scanCache = null;
     this.lastRecap = null;
@@ -200,6 +250,8 @@ export class WorkbenchService {
     if (this.cleaning) throw new Error("Wait for the cleanup checks to finish.");
     if (this.infraBusy) throw new Error("Wait for the infra step to finish.");
     if (typeof s?.task !== "string" || !s.task.trim()) throw new Error("Describe the task first.");
+    const health = await this.doctor();
+    if (health.blocked) throw new Error(`Fix the setup first: ${health.items.filter((i) => i.blocks && i.status === "fail").map((i) => i.detail).join(" ")}`);
     const agent = (await this.agentList()).find((a) => a.id === s.agent);
     if (!agent) throw new Error(`Unknown agent ${s.agent}.`);
     const d = await agent.detect();
@@ -427,6 +479,33 @@ export class WorkbenchService {
     if (host !== "vercel" && host !== "render") throw new Error("Unknown host.");
     await this.infra().setHost(host);
     return this.infraStatus();
+  }
+
+  // ---------- toolchain doctor ----------
+  /** What this machine and project need before the first step. Cached until a fix runs or another project opens. */
+  async doctor(fresh = false): Promise<DoctorReport> {
+    if (!fresh && this.doctorCache && this.doctorCache.root === this.root) return this.doctorCache.report;
+    const report = await doctor(this.root, this.deps.doctor);
+    this.doctorCache = { root: this.root, report };
+    return report;
+  }
+
+  /** Run one fix through a card in the step stack, then check again. */
+  async doctorFix(id: string): Promise<{ ok: boolean; message: string; report: DoctorReport }> {
+    return this.exclusive("changing your setup", async () => {
+      const item = (await this.doctor(true)).items.find((i) => i.id === String(id));
+      if (!item?.fix) return { ok: false, message: "Nothing to fix there.", report: await this.doctor() };
+      const r = await applyDoctorFix(this.root, item, {
+        approver: this.ownApprover,
+        run: this.deps.doctorRun,
+        onData: (stream, text) => this.deps.emit({ type: "output", stream, text }),
+      });
+      if (r.output) this.deps.emit({ type: "infra", ok: r.ok, summary: r.message });
+      const report = await this.doctor(true);
+      const still = report.items.find((i) => i.id === item.id);
+      const restart = r.ok && still && still.status !== "ok" && item.fix?.kind === "command" && item.fix.cwd === "home";
+      return { ok: r.ok, message: restart ? `${r.message} Restart Workbench so it picks up the new PATH.` : r.message, report };
+    });
   }
 
   // ---------- Idea Room ----------
@@ -715,6 +794,8 @@ function sanitizeSettings(p: Partial<Settings>): Partial<Settings> {
   if (typeof p.budgetUsd === "number" && p.budgetUsd > 0 && p.budgetUsd <= 100) out.budgetUsd = p.budgetUsd;
   if (Array.isArray(p.recent)) out.recent = p.recent.filter((r) => typeof r === "string").slice(0, 8);
   if (typeof p.questions === "boolean") out.questions = p.questions;
+  if (p.updates === "ask" || p.updates === "auto" || p.updates === "off") out.updates = p.updates;
+  if (typeof p.crashReports === "boolean") out.crashReports = p.crashReports;
   return out;
 }
 

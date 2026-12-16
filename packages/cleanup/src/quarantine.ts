@@ -17,8 +17,6 @@ export interface Check {
   name: string;
   bin: string;
   args: string[];
-  /** Needed on Windows for npm/pnpm/yarn, which are .cmd files. The args are fixed, never user text. */
-  shell?: boolean;
 }
 
 export interface CheckResult {
@@ -176,7 +174,6 @@ export async function runProjectChecks(root: string, opts: { checks?: Check[]; o
 /** The project's own safety net: its test and build commands, JavaScript and Python. */
 export function detectChecks(root: string): Check[] {
   const checks: Check[] = [];
-  const win = process.platform === "win32";
   const pkgPath = path.join(root, "package.json");
   if (existsSync(pkgPath)) {
     let scripts: Record<string, string> = {};
@@ -189,7 +186,7 @@ export function detectChecks(root: string): Check[] {
     for (const name of ["typecheck", "test", "build"]) {
       const s = scripts[name];
       if (!s || /no test specified/.test(s)) continue;
-      checks.push({ name, bin: pm, args: ["run", name], shell: win });
+      checks.push({ name, bin: pm, args: ["run", name] });
     }
   }
   const files = topLevel(root);
@@ -230,7 +227,7 @@ function linkDependencies(root: string, dir: string): string[] {
 async function runCheck(c: Check, cwd: string, timeoutMs = 10 * 60_000): Promise<CheckResult> {
   const t0 = Date.now();
   const env = { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" };
-  const r = await run(c.bin, c.args, cwd, timeoutMs, env, c.shell ?? false);
+  const r = await run(c.bin, c.args, cwd, timeoutMs, env);
   const out = `${r.stdout}\n${r.stderr}`.trim().split("\n").slice(-25).join("\n");
   return { name: c.name, command: commandText(c), ok: r.code === 0, ms: Date.now() - t0, tail: redact(r.missing ? `${c.bin} is not installed` : out) };
 }

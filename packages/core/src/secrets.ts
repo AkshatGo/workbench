@@ -25,9 +25,26 @@ const SECRET_FILE_PATTERNS: RegExp[] = [
 const SECRET_FILE_ALLOW: RegExp[] = [/(^|\/)\.env\.(example|sample|template)$/i];
 
 export function isSecretFile(relOrAbsPath: string): boolean {
-  const p = relOrAbsPath.replace(/\\/g, "/");
+  const p = windowsCanonical(relOrAbsPath);
   if (SECRET_FILE_ALLOW.some((r) => r.test(p))) return false;
   return SECRET_FILE_PATTERNS.some((r) => r.test(p));
+}
+
+/**
+ * Windows opens `.env.`, `.env ` and `.env::$DATA` as `.env`: it drops trailing
+ * dots and spaces from each name and treats `:` as a stream marker. Normalise
+ * those away (on every OS: failing closed costs nothing) before matching.
+ */
+function windowsCanonical(p: string): string {
+  return p
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((seg, i) => {
+      if (/^\.+$/.test(seg)) return seg;
+      const noStream = i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : seg.replace(/:.*$/, "");
+      return noStream.replace(/[. ]+$/, "");
+    })
+    .join("/");
 }
 
 interface TokenRule {

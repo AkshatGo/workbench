@@ -54,6 +54,18 @@
 2. **Recap** reads the session record (`.git/workbench/sessions/<id>.json`, with its start commit), builds the map at the start commit in a temporary worktree to diff boxes, and asks the model for questions about the redacted diff. Concepts are normalised and kept in `.git/workbench/ledger.json`; two correct answers mark one as known, and known concepts are excluded from the prompt and from Pair questions. The desktop main process keeps the answer key and returns it only with each result.
 3. **Sprint mode** lives in `.git/workbench/sprint.json`. The scope cutter keeps a 30% buffer and drops non-must steps from the end. Keep-warm sends a GET every 10 minutes to the live URL and stops an hour after the deadline.
 
+## Toolchain doctor and Windows
+
+`packages/core/src/doctor.ts` checks the machine and the project before a session, with injected `find` and `run` so every platform is tested on any platform. A check that `blocks` (no git) stops `wb run` and the desktop session; the rest are warnings or failures with a fix. A command fix runs through `applyDoctorFix`: one `Setup` card (policy: always ask, high risk), then each command with its output kept for the card's result. Installs use winget or Homebrew, never sudo.
+
+Every child process goes through `spawnCommand` / `runCommand` in `packages/core/src/proc.ts` (cross-spawn, `shell: false`, `windowsHide`), so `.cmd` shims like `npm.cmd` work on Windows without a shell and arguments with `&`, `|` or quotes stay literal. `findOnPath` honours `PATHEXT` and spots the Microsoft Store `python.exe` stub. Secret file checks normalise Windows names (case, trailing dots and spaces, `:stream` suffixes), and project paths are compared after `realpathSync.native` so 8.3 short names do not escape the root check. Inside Electron, knip and jscpd run with `ELECTRON_RUN_AS_NODE`.
+
+## Installers, updates and crash reports
+
+`apps/desktop/scripts/package.mjs` builds the app, installs only the bundle's externals (grammars, the agent SDK and its native binary, knip, jscpd, electron-updater) into `.stage` at the versions the tests used, strips the grammar packages to their wasm, and runs electron-builder. Releases go to a draft GitHub Release; the developer publishes it.
+
+`UpdateController` (`src/main/updates.ts`) wraps electron-updater with `autoDownload` and `autoInstallOnAppQuit` off. The policy setting decides the rest; `install()` refuses while a session or cloud step is running. `CrashReports` (`src/main/crash.ts`) records main, renderer, window and child-process crashes to the app data folder after scrubbing: URL credentials and query strings first, then `redact` with the project's env values, then the project path, the home folder and other user names in paths. It keeps 20 and sends only when the setting is on and the build has an endpoint (`WB_CRASH_URL` at build time).
+
 ## Known gaps, tracked for later stages
 
 * The Claude SDK adapter has been tested against a scripted stand-in for the SDK, not yet against the live API (needs a key). Same for the Claude Code, Codex and Gemini presets.
@@ -61,4 +73,6 @@
 * Map edges are file-level: two routes in one file share connections.
 * Cleanup removes a package from the manifest but does not rewrite the lockfile; run your install afterwards. Deleting an unused Python function can leave an import it used unused; the next scan reports it.
 * Providers are tested against a recorded fake of each API, not yet live (no tokens in CI). Supabase and Railway adapters come later.
+* In the desktop app, agent CLIs run diff-only (no per-tool hook yet); the CLI passes `wb hook` to Claude Code and Gemini CLI.
+* Installers are built and launched on Linux in CI; macOS and Windows installers are built by the release workflow but need signing certificates to install without warnings. The update feed needs a public releases repo (or the Stage 6 server).
 * An MCP server exposing Workbench (map, gate, step cards) to any MCP-capable agent is planned so agents can ask Workbench directly.

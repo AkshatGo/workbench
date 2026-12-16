@@ -8,3 +8,7 @@ coverage/
 .DS_Store
 .workbench-tmp/
 apps/desktop/dist/
+
+# desktop packaging
+apps/desktop/.stage/
+apps/desktop/release/

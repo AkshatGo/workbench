@@ -7,12 +7,13 @@ import path from "node:path";
  * Returns null when the path escapes the root.
  */
 export function resolveInside(root: string, p: string): { abs: string; rel: string } | null {
-  const realRoot = realpathSync(path.resolve(root));
+  // .native expands Windows 8.3 short names (PROGRA~1, ENVLOC~1.LOC) to their real names.
+  const realRoot = realpathSync.native(path.resolve(root));
   const abs = path.resolve(realRoot, p);
   const real = realpathDeepestExisting(abs);
   const rel = path.relative(realRoot, real);
   if (rel === "") return { abs: real, rel: "." };
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) return null;
   return { abs: real, rel: rel.split(path.sep).join("/") };
 }
 
@@ -26,6 +27,6 @@ function realpathDeepestExisting(abs: string): string {
     tail.unshift(path.basename(head));
     head = parent;
   }
-  const realHead = existsSync(head) ? realpathSync(head) : head;
+  const realHead = existsSync(head) ? realpathSync.native(head) : head;
   return path.join(realHead, ...tail);
 }

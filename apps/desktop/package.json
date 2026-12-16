@@ -1,6 +1,6 @@
 {
   "name": "@workbench/desktop",
-  "version": "0.0.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "main": "dist/main.mjs",
@@ -9,7 +9,8 @@
     "start": "node scripts/build.mjs && electron .",
     "dev:web": "vite --config vite.config.ts",
     "smoke": "node scripts/smoke.mjs",
-    "mock-data": "tsx scripts/mock-data.ts"
+    "mock-data": "tsx scripts/mock-data.ts",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.1",
@@ -20,6 +21,7 @@
     "@workbench/core": "*",
     "@workbench/infra": "*",
     "@workbench/map": "*",
+    "electron-updater": "^6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -29,6 +31,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
     "vite": "^8.4.4"

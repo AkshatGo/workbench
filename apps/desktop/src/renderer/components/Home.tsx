@@ -11,9 +11,11 @@ interface Props {
   onIdea: () => void;
   /** An Idea Room in progress, to pick up where it stopped. */
   ideaTitle?: string | null;
+  /** The toolchain doctor's panel for this machine. */
+  doctor?: React.ReactNode;
 }
 
-export function Home({ recent, agents, keySet, onPick, onOpen, onSettings, onIdea, ideaTitle }: Props) {
+export function Home({ recent, agents, keySet, onPick, onOpen, onSettings, onIdea, ideaTitle, doctor }: Props) {
   const ready = agents.filter((a) => a.available);
   return (
     <main className="home">
@@ -65,7 +67,7 @@ export function Home({ recent, agents, keySet, onPick, onOpen, onSettings, onIde
 
         <section className="panel" style={{ gridColumn: "1 / -1" }}>
           <header>
-            <span className="label">Setup</span>
+            <span className="label">Agents</span>
             <span style={{ flex: 1 }} />
             <button className="btn ghost" onClick={onSettings}>
               Settings
@@ -93,6 +95,7 @@ export function Home({ recent, agents, keySet, onPick, onOpen, onSettings, onIde
             </div>
           </div>
         </section>
+        {doctor && <div style={{ gridColumn: "1 / -1" }}>{doctor}</div>}
       </div>
     </main>
   );

@@ -178,6 +178,11 @@ export function describe(call: ToolCall, root: string): { title: string; what: s
       const verb = kind === "added" ? "Add" : kind === "deleted" ? "Delete" : kind === "renamed" ? "Rename to" : "Change";
       return { title: `${verb} ${rel}`, what: `The agent's change to ${rel}`, files: rel ? [rel] : [], preview: String(i.diff ?? "") };
     }
+    case "Setup": {
+      const cmds = Array.isArray(i.commands) ? (i.commands as unknown[]).map((c) => (Array.isArray(c) ? c.map(String) : [])) : [];
+      const where = typeof i.cwd === "string" ? `\n  in ${i.cwd}` : "";
+      return { title: String(i.title ?? "Set up your toolchain"), what: String(i.what ?? "Install or configure a tool"), files: [], preview: cmds.map((c) => `$ ${c.map(shellQuote).join(" ")}`).join("\n") + where };
+    }
     case "WebFetch":
       return { title: `Fetch ${String(i.url ?? "")}`, what: "Read a web page", files: [] };
     case "WebSearch":
@@ -191,6 +196,8 @@ export function describe(call: ToolCall, root: string): { title: string; what: s
       };
   }
 }
+
+const shellQuote = (a: string) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`);
 
 function relOrRaw(root: string, p: string): string {
   try {

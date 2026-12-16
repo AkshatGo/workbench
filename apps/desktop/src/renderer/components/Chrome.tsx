@@ -89,6 +89,8 @@ interface TopProps {
   onTheme: () => void;
   /** The sprint pill and its panel. */
   sprint?: React.ReactNode;
+  /** Shown only when an update is waiting. */
+  update?: React.ReactNode;
 }
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
@@ -112,6 +114,7 @@ export function TopBar(p: TopProps) {
         </span>
       ))}
       <span className="grow" />
+      {p.update}
       <div className="seg" role="radiogroup" aria-label="Mode">
         {MODES.map((m) => (
           <button key={m.id} role="radio" aria-checked={p.mode === m.id} aria-pressed={p.mode === m.id} title={m.hint} disabled={p.running} onClick={() => p.onMode(m.id)}>

@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { nodeTool, run } from "../run.ts";
+import { nodeRunner, nodeTool, run } from "../run.ts";
 import type { Finding } from "../types.ts";
 
 type Draft = Omit<Finding, "id">;
@@ -19,7 +19,8 @@ interface KnipIssue {
 /** knip: unused files, exports and packages in JavaScript and TypeScript projects. */
 export async function knip(root: string): Promise<{ findings: Draft[]; skipped?: string }> {
   if (!existsSync(path.join(root, "package.json"))) return { findings: [] };
-  const r = await run(process.execPath, [nodeTool("knip"), "--reporter", "json", "--no-progress", "--no-exit-code", "--no-config-hints"], root);
+  const node = nodeRunner();
+  const r = await run(node.bin, [nodeTool("knip"), "--reporter", "json", "--no-progress", "--no-exit-code", "--no-config-hints"], root, undefined, node.env);
   let data: { issues?: KnipIssue[] };
   try {
     data = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
@@ -106,10 +107,13 @@ export async function jscpd(root: string, files: string[]): Promise<{ findings: 
   if (sources.length < 2) return { findings: [] };
   const out = mkdtempSync(path.join(tmpdir(), "wb-jscpd-"));
   try {
+    const node = nodeRunner();
     const r = await run(
-      process.execPath,
+      node.bin,
       [nodeTool("jscpd"), "--reporters", "json", "--output", out, "--min-lines", "6", "--min-tokens", "50", "--ignore", "**/node_modules/**,**/.venv/**,**/dist/**,**/build/**,**/*.min.js,**/fixtures/**", "."],
       root,
+      undefined,
+      node.env,
     );
     const file = path.join(out, "jscpd-report.json");
     if (!existsSync(file)) return { findings: [], skipped: firstLine(r.stderr) || "jscpd did not return a report" };

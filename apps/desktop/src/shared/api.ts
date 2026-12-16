@@ -4,13 +4,14 @@
  * it asks the main process through these calls.
  */
 import type { BuildMap } from "@workbench/map";
-import type { CardAnswer, Mode, StepCard } from "@workbench/core";
+import type { CardAnswer, DoctorFix, DoctorItem, DoctorReport, Mode, StepCard } from "@workbench/core";
 import type { CheckResult, Finding, FixReport, QuarantineResult, ScanResult } from "@workbench/cleanup";
 import type { DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport } from "@workbench/infra";
 import type { AnswerResult, Brief, Candidate, IdeaRoomState, Profile, Recap, RecapAnswer, RecapQuestion, ScopeCut, SliceStep, SprintSettings, WarmPing } from "@workbench/coach/types";
 
 export type { AnswerResult, Brief, Candidate, IdeaRoomState, Profile, Recap, RecapAnswer, RecapQuestion, ScopeCut, SliceStep, SprintSettings, WarmPing };
 
+export type { DoctorFix, DoctorItem, DoctorReport };
 export type { BuildMap, CardAnswer, CheckResult, Finding, Mode, QuarantineResult, ScanResult, StepCard };
 export { KIND_LABEL } from "@workbench/cleanup/labels";
 export type { MapBox } from "@workbench/map";
@@ -47,6 +48,33 @@ export interface Settings {
   recent: string[];
   /** Pair and Recap questions. Sprint mode turns them off unless the sprint keeps them. */
   questions: boolean;
+  /** ask: check, then you choose to download and restart. auto: download in the background, install on quit. off: never check. */
+  updates: "ask" | "auto" | "off";
+  /** Send scrubbed crash reports. Off until you turn it on. */
+  crashReports: boolean;
+}
+
+export type UpdateStatus =
+  | { state: "idle" }
+  | { state: "unavailable"; message: string }
+  | { state: "checking" }
+  | { state: "current"; checkedAt: string }
+  | { state: "available"; version?: string; notes?: string; checkedAt: string }
+  | { state: "downloading"; version?: string; percent: number }
+  | { state: "ready"; version?: string }
+  | { state: "error"; message: string };
+
+/** One crash, scrubbed of secrets, paths and code, exactly as it would be sent. */
+export interface CrashReport {
+  id: string;
+  at: string;
+  version: string;
+  platform: string;
+  arch: string;
+  where: "main" | "renderer" | "window" | "child";
+  message: string;
+  stack: string;
+  sent: boolean;
 }
 
 export interface StartSession {
@@ -91,7 +119,8 @@ export type UiEvent =
   | { type: "infra"; ok: boolean; summary: string }
   | { type: "deploy"; state: string; url?: string; message?: string }
   /** Keep-warm pinged the live app. */
-  | { type: "warm"; url: string; ping: WarmPing };
+  | { type: "warm"; url: string; ping: WarmPing }
+  | { type: "update"; status: UpdateStatus };
 
 export type { FixReport, DeployResult, DesignFinding, InfraStatus, Meter, ProviderId, ShipItem, ShipReport };
 export { THEMES, type Theme } from "@workbench/infra/themes";
@@ -167,6 +196,24 @@ export interface WorkbenchApi {
   sprintCut(titles: string[]): Promise<SprintStatus>;
   /** README.md with the Build Map as its diagram, through a card. */
   writeReadme(): Promise<{ ok: boolean; message: string }>;
+  /** Toolchain doctor: git, Node, package manager, uv, Python, folder. Cached; pass fresh to check again. */
+  doctor(fresh?: boolean): Promise<DoctorReport>;
+  /** Run one item's fix through a card in the step stack, then check again. */
+  doctorFix(id: string): Promise<{ ok: boolean; message: string; report: DoctorReport }>;
+  appInfo(): Promise<{ version: string; platform: string; packaged: boolean; crashServer: boolean }>;
+  updateStatus(): Promise<UpdateStatus>;
+  updateCheck(): Promise<UpdateStatus>;
+  updateDownload(): Promise<UpdateStatus>;
+  /** Restart into the downloaded version. Refused while a step is running. */
+  updateInstall(): Promise<UpdateStatus>;
+  /** Crash reports saved on this computer, newest first, exactly as they would be sent. */
+  crashList(): Promise<CrashReport[]>;
+  crashRemove(id: string): Promise<CrashReport[]>;
+  crashClear(): Promise<CrashReport[]>;
+  /** Send unsent reports now (only when crash reports are on). */
+  crashSend(): Promise<{ sent: number; reason?: string }>;
+  /** The UI hit an error it could not handle. */
+  reportError(message: string, stack?: string): Promise<void>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -221,6 +268,18 @@ export const CHANNELS = [
   "sprintStop",
   "sprintCut",
   "writeReadme",
+  "doctor",
+  "doctorFix",
+  "appInfo",
+  "updateStatus",
+  "updateCheck",
+  "updateDownload",
+  "updateInstall",
+  "crashList",
+  "crashRemove",
+  "crashClear",
+  "crashSend",
+  "reportError",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;
@@ -236,4 +295,6 @@ export const DEFAULT_SETTINGS: Settings = {
   budgetUsd: 2,
   recent: [],
   questions: true,
+  updates: "ask",
+  crashReports: false,
 };

@@ -90,6 +90,11 @@ describe("permission gate policy", () => {
     expect(evaluate({ tool: "Deploy", input: {} }, { root })).toMatchObject({ kind: "ask", risk: "high" });
   });
 
+  it("always asks, at high risk, before the toolchain doctor installs or configures anything", () => {
+    expect(evaluate({ tool: "Setup", input: { commands: [["winget", "install", "--id", "astral-sh.uv", "-e"]] } }, { root })).toMatchObject({ kind: "ask", risk: "high" });
+    expect(evaluate({ tool: "Setup", input: { commands: [["npm", "install"]] } }, { root })).toMatchObject({ kind: "ask", risk: "high" });
+  });
+
   it("fails closed on unknown tools and asks before MCP calls", () => {
     expect(kind("SomethingNew", {})).toBe("ask");
     expect(evaluate({ tool: "mcp__vercel__deploy", input: {} }, { root })).toMatchObject({ kind: "ask", risk: "high" });

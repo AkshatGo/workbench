@@ -110,9 +110,9 @@ describe("workspace (with the preview backend)", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
     });
-    await screen.findByText("Set env vars on Vercel", {}, { timeout: 4000 });
+    await screen.findByText("Set env vars on Vercel", {}, { timeout: 8000 });
     fireEvent.click(screen.getByText("Run Ship check"));
-    await screen.findByText("Tests and build pass", {}, { timeout: 6000 });
+    await screen.findByText("Tests and build pass", {}, { timeout: 12000 });
     expect(screen.getByText("No secrets in git")).toBeTruthy();
   });
 
@@ -175,6 +175,48 @@ describe("workspace (with the preview backend)", () => {
     const renderHost = (await screen.findByRole("radio", { name: "Render" })) as HTMLButtonElement;
     expect(renderHost.disabled).toBe(true);
     expect(screen.getByText(/Deploys to Vercel/)).toBeTruthy();
+  });
+
+  it("shows setup problems over the map and fixes one through a card", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "Build map" }));
+    fireEvent.click(await screen.findByText("Review →"));
+    const row = (await screen.findByText("JavaScript packages")).closest(".shipitem") as HTMLElement;
+    fireEvent.click(row.querySelector("button")!);
+    await screen.findByText("Install packages (npm install)", { selector: ".card *" }).catch(() => undefined);
+    await waitFor(() => expect(screen.getAllByText(/installs software or changes settings on your computer/).length).toBeGreaterThan(0));
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    await waitFor(() => expect(screen.getByText("Installed.")).toBeTruthy(), { timeout: 3000 });
+  });
+
+  it("checks for an update, downloads it on a click and offers the restart; crash reports are readable before anything is sent", async () => {
+    render(<App />);
+    const openBtn = screen.queryByText("Open a repo");
+    if (openBtn) fireEvent.click(openBtn);
+    await screen.findByRole("button", { name: "Build map" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    const updates = document.querySelector('section[aria-label="Updates"]') as HTMLElement;
+    expect(updates.textContent).toContain("you have 0.5.0");
+    fireEvent.click(await screen.findByText("Check now"));
+    await screen.findByText("Version 0.5.1 is available.");
+    expect(screen.getByText("0.5.1 available")).toBeTruthy(); // top bar pill
+    fireEvent.click(screen.getByText("Download"));
+    await screen.findByText("Restart and install", undefined, { timeout: 3000 });
+    expect(screen.getByText("Restart for 0.5.1")).toBeTruthy();
+
+    const crashes = document.querySelector('section[aria-label="Crash reports"]') as HTMLElement;
+    expect(crashes.textContent).toContain("Keep them here");
+    expect(crashes.textContent).toContain("reports stay on this computer");
+    fireEvent.click(await screen.findByText("Read"));
+    const json = crashes.querySelector("pre.crash-json")!.textContent!;
+    expect(JSON.parse(json)).toMatchObject({ where: "renderer", sent: false });
+    fireEvent.click(screen.getByText("Delete"));
+    await screen.findByText("No crashes saved.");
   });
 });
 

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import type { AgentStatus, BuildMap, DesignFinding, IdeaRoomState, InfraStatus, Meter, Mode, ProjectInfo, Recap as RecapData, ScanResult, Settings, ShipItem, SliceStep, SprintStatus, StepCard, TimelineItem } from "../shared/api.ts";
+import type { AgentStatus, BuildMap, DesignFinding, DoctorItem, DoctorReport, IdeaRoomState, InfraStatus, Meter, Mode, ProjectInfo, Recap as RecapData, ScanResult, Settings, ShipItem, SliceStep, SprintStatus, StepCard, TimelineItem, UpdateStatus } from "../shared/api.ts";
 import { DEFAULT_SETTINGS } from "../shared/api.ts";
 import { wb } from "./api.ts";
 import { Drawer, Rail, TopBar, type MainView } from "./components/Chrome.tsx";
 import { Cleanup } from "./components/Cleanup.tsx";
 import { CodePeek } from "./components/CodePeek.tsx";
+import { DoctorBanner, DoctorPanel } from "./components/Doctor.tsx";
+import { UpdatePill } from "./components/Release.tsx";
 import { Home } from "./components/Home.tsx";
 import { IdeaRoom } from "./components/IdeaRoom.tsx";
 import { Recap } from "./components/Recap.tsx";
@@ -32,6 +34,7 @@ export function App() {
   const [view, setView] = useState<"steps" | "timeline">("steps");
   const [drawer, setDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
   const [main, setMain] = useState<MainView>(() => {
@@ -45,6 +48,9 @@ export function App() {
   const [recapLoading, setRecapLoading] = useState(false);
   const [recapDue, setRecapDue] = useState(false);
   const [sprint, setSprint] = useState<SprintStatus>({ settings: null, minutesLeft: null, timer: null, cut: null, warm: null });
+  const [health, setHealth] = useState<DoctorReport | null>(null);
+  const [showDoctor, setShowDoctor] = useState(() => typeof location !== "undefined" && location.hash.includes("doctor"));
+  const [doctorBusy, setDoctorBusy] = useState(false);
   const [showSprint, setShowSprint] = useState(() => typeof location !== "undefined" && location.hash.includes("sprintpanel"));
   const [infra, setInfra] = useState<InfraStatus | null>(null);
   const [meters, setMeters] = useState<Meter[]>([]);
@@ -84,6 +90,8 @@ export function App() {
       setKeyInfo(await wb.keyStatus());
       setAgents(await wb.agents());
       setRoom(await wb.idea());
+      void wb.doctor().then(setHealth).catch(() => {});
+      void wb.updateStatus().then(setUpdate).catch(() => {});
       const p = await wb.project();
       if (p) setProject(p);
     })().catch(fail);
@@ -135,6 +143,7 @@ export function App() {
     setTimeline(await wb.timeline());
     setProject(await wb.project());
     setSprint(await wb.sprint());
+    void wb.doctor().then(setHealth).catch(() => {});
     void rescan(); // in the background: the junk count on the rail
   }, [rescan]);
   useEffect(() => {
@@ -155,6 +164,10 @@ export function App() {
         }
         if (e.type === "deploy") {
           setDeployState({ state: e.state, url: e.url, message: e.message });
+          return;
+        }
+        if (e.type === "update") {
+          setUpdate(e.status);
           return;
         }
         if (e.type === "warm") {
@@ -185,6 +198,26 @@ export function App() {
     const t = setInterval(() => void wb.sprint().then(setSprint).catch(() => {}), 30_000);
     return () => clearInterval(t);
   }, [project?.root, sprint.settings]);
+
+  const recheck = async () => {
+    setDoctorBusy(true);
+    try {
+      setHealth(await wb.doctor(true));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setDoctorBusy(false);
+    }
+  };
+  const fixSetup = async (item: DoctorItem) => {
+    try {
+      const r = await wb.doctorFix(item.id);
+      setHealth(r.report);
+      if (!r.ok || /Restart/.test(r.message)) fail(r.message);
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   /** Idea Room calls run one at a time and may wait on the model. */
   const ideaCall = async (fn: () => Promise<IdeaRoomState | null>) => {
@@ -303,9 +336,11 @@ export function App() {
         {homeIdea ? (
           <div className="home-idea">{ideaRoom(false, () => setHomeIdea(false))}</div>
         ) : (
-          <Home recent={settings.recent} agents={agents} keySet={keyInfo.set} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} onIdea={() => setHomeIdea(true)} ideaTitle={room && !room.existing && room.phase !== "saved" ? (room.brief?.title ?? "your ideas") : null} />
+          <Home
+            doctor={<DoctorPanel compact report={health} busy={doctorBusy} onFix={fixSetup} onRecheck={() => void recheck()} />}
+            recent={settings.recent} agents={agents} keySet={keyInfo.set} onPick={() => open()} onOpen={(r) => open(r)} onSettings={() => setShowSettings(true)} onIdea={() => setHomeIdea(true)} ideaTitle={room && !room.existing && room.phase !== "saved" ? (room.brief?.title ?? "your ideas") : null} />
         )}
-        {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} />}
+        {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} />}
         {error && <div className="toast" role="alert">{error}</div>}
       </>
     );
@@ -338,6 +373,7 @@ export function App() {
         running={session.running}
         theme={theme}
         onTheme={() => saveSettings({ theme: theme === "paper" ? "ink" : "paper" })}
+        update={<UpdatePill status={update} onOpen={() => setShowSettings(true)} />}
         sprint={
           <span className="sprint-slot">
             <SprintPill sprint={sprint} onClick={() => setShowSprint((x) => !x)} />
@@ -466,6 +502,8 @@ export function App() {
         </div>
       ) : map ? (
         <div className="mapcell">
+          {!showDoctor && <DoctorBanner report={health} onOpen={() => setShowDoctor(true)} />}
+          {showDoctor && <DoctorPanel report={health} busy={doctorBusy || session.running} onFix={fixSetup} onRecheck={() => void recheck()} onClose={() => setShowDoctor(false)} />}
           <MapCanvas map={map} touched={touched} owners={owners} selected={selected} onSelect={setSelected} />
           {selected && <CodePeek map={map} boxId={selected} owners={owners} onOwners={setOwners} onClose={() => setSelected(null)} />}
         </div>
@@ -498,7 +536,7 @@ export function App() {
         }}
         onOpenSettings={() => setShowSettings(true)}
       />
-      {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsModal settings={settings} keyInfo={keyInfo} onSettings={setSettings} onKey={setKeyInfo} onClose={() => setShowSettings(false)} update={update} />}
       {error && <div className="toast" role="alert">{error}</div>}
     </div>
   );

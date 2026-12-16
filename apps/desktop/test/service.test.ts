@@ -302,4 +302,45 @@ describe("desktop backend service", () => {
     expect(realpathSync.native(p.root)).toBe(realpathSync.native(dir));
     expect(readFileSync(path.join(dir, "BRIEF.md"), "utf8")).toContain("hostel expense splitter");
   });
+
+  it("checks the toolchain, runs a fix only through an accepted card, and refuses sessions without git", async () => {
+    const root = repo({ "README.md": "x\n", "package.json": JSON.stringify({ dependencies: { express: "4" } }) });
+    const dataDir = mkdtempSync(path.join(tmpdir(), "wb-data-"));
+    const events: UiEvent[] = [];
+    const keys = await openKeyStore({ dir: dataDir, forceFile: true });
+    const ran: string[] = [];
+    let hasGit = true;
+    const svc = new WorkbenchService({
+      dataDir,
+      keys,
+      emit: (e) => events.push(e),
+      agents: () => [fakeAgent()],
+      doctor: {
+        platform: "linux",
+        find: (bin) => (bin === "git" ? (hasGit ? "/usr/bin/git" : null) : bin === "node" ? "/usr/bin/node" : null),
+        run: async (bin, args) => ({ code: 0, stdout: bin === "git" && args[0] === "--version" ? "git version 2.47.0" : bin === "node" ? "v22.1.0" : "x", stderr: "" }),
+      },
+      doctorRun: async (bin, args) => (ran.push([bin, ...args].join(" ")), { code: 0, stdout: "added 1 package", stderr: "" }),
+    });
+    await svc.openProject(root);
+    const report = await svc.doctor();
+    expect(report.items.find((i) => i.id === "js-deps")).toMatchObject({ status: "fail", fix: { commands: [["npm", "install"]] } });
+
+    const fixing = svc.doctorFix("js-deps");
+    let card: Extract<UiEvent, { type: "card" }> | undefined;
+    for (let i = 0; i < 300 && !card; i++) {
+      card = events.find((e): e is Extract<UiEvent, { type: "card" }> => e.type === "card");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(card!.card).toMatchObject({ tool: "Setup", risk: "high" });
+    expect(ran).toEqual([]);
+    await svc.answerCard(card!.card.id, { kind: "accept" });
+    expect((await fixing).ok).toBe(true);
+    expect(ran).toEqual(["npm install"]);
+
+    hasGit = false;
+    await svc.doctor(true);
+    await expect(svc.startSession({ task: "x", agent: "fake", mode: "pair", budgetUsd: 1 })).rejects.toThrow(/Fix the setup first: git is not installed/);
+  });
 });
+

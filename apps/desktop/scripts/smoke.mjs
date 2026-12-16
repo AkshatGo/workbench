@@ -15,11 +15,14 @@ g("init", "-q");
 g("add", "-A");
 g("commit", "-qm", "init");
 
-const electron = createRequire(import.meta.url)("electron");
+// --packaged runs the unpacked installer build (npm run package -- --dir) instead of dev Electron.
+const packaged = process.argv.includes("--packaged");
+const exe = { linux: "release/linux-unpacked/workbench", win32: "release/win-unpacked/Workbench.exe", darwin: "release/mac/Workbench.app/Contents/MacOS/Workbench" }[process.platform];
+const electron = packaged ? path.join(app, exe) : createRequire(import.meta.url)("electron");
 const out = path.join(tmpdir(), `wb-smoke-${Date.now()}.png`);
 const env = { ...process.env, WORKBENCH_SCREENSHOT: out, WORKBENCH_NO_SANDBOX: "1" };
 delete env.NODE_OPTIONS;
-const r = spawnSync(electron, [app, repo, "--no-sandbox"], { env, stdio: "inherit", timeout: 90_000 });
+const r = spawnSync(electron, packaged ? [repo, "--no-sandbox"] : [app, repo, "--no-sandbox"], { env, stdio: "inherit", timeout: 90_000 });
 if (!existsSync(out) || statSync(out).size < 20_000) {
   console.error(`smoke test failed: no screenshot (exit ${r.status})`);
   process.exit(1);

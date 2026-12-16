@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawnCommand } from "../proc.ts";
 import { existsSync, symlinkSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -259,12 +259,12 @@ function runStreaming(
   onData: (stream: "stdout" | "stderr", text: string) => void,
 ): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    const child = spawnCommand(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     const stop = () => child.kill("SIGTERM");
     ctx.signal?.addEventListener("abort", stop, { once: true });
-    child.stdout.on("data", (b: Buffer) => onData("stdout", b.toString("utf8")));
-    child.stderr.on("data", (b: Buffer) => onData("stderr", b.toString("utf8")));
+    child.stdout!.on("data", (b: Buffer) => onData("stdout", b.toString("utf8")));
+    child.stderr!.on("data", (b: Buffer) => onData("stderr", b.toString("utf8")));
     child.on("error", (e) => {
       onData("stderr", `Could not start ${bin}: ${e.message}\n`);
       clearTimeout(timer);
@@ -281,9 +281,9 @@ function runStreaming(
 function runCapture(bin: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number; out: string; error?: string }> {
   return new Promise((resolve) => {
     let out = "";
-    const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    const child = spawnCommand(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
-    child.stdout.on("data", (b: Buffer) => (out += b.toString("utf8")));
+    child.stdout!.on("data", (b: Buffer) => (out += b.toString("utf8")));
     child.on("error", (e) => {
       clearTimeout(timer);
       resolve({ code: 127, out, error: e.message });

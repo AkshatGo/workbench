@@ -14,3 +14,5 @@ export * from "./keychain.ts";
 export * from "./owners.ts";
 export * from "./session.ts";
 export * from "./ledger.ts";
+export * from "./proc.ts";
+export * from "./doctor.ts";
