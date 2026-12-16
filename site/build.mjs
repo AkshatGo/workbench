@@ -11,13 +11,14 @@ const out = path.join(here, "dist");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(path.join(out, "fonts"), { recursive: true });
 
-for (const f of ["index.html", "site.css"]) cpSync(path.join(here, f), path.join(out, f));
+for (const f of ["index.html", "site.css", "site.js"]) cpSync(path.join(here, f), path.join(out, f));
 cpSync(path.join(repo, "docs/screenshots"), path.join(out, "screenshots"), { recursive: true });
 cpSync(path.join(repo, "docs/media"), path.join(out, "media"), { recursive: true, filter: (s) => !s.endsWith(".gif") });
 cpSync(path.join(repo, "apps/desktop/build/icon.png"), path.join(out, "media/icon.png"));
 const font = (pkg, file, name) => cpSync(path.join(repo, "node_modules/@fontsource", pkg, "files", file), path.join(out, "fonts", name));
 font("space-grotesk", "space-grotesk-latin-500-normal.woff2", "space-grotesk-500.woff2");
 font("ibm-plex-sans", "ibm-plex-sans-latin-400-normal.woff2", "plex-400.woff2");
+font("ibm-plex-sans", "ibm-plex-sans-latin-500-normal.woff2", "plex-500.woff2");
 font("jetbrains-mono", "jetbrains-mono-latin-400-normal.woff2", "mono-400.woff2");
 
 // Outside Electron there is no preload bridge, so the UI uses its sample backend.
