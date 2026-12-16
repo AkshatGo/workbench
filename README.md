@@ -4,7 +4,9 @@ A developer workspace where you build with AI and still understand every line th
 
 Workbench sits on top of your own repo and your own accounts. It works with **any coding agent**: its built-in Claude agent, or the CLI you already use (Claude Code, Codex, Gemini CLI, Aider, OpenCode, or your own command). Whatever the agent, every change shows up as a **step card** you accept or reject, every accepted step is a **git checkpoint** you can undo, and secrets never reach a model.
 
-> Status: **Stage 0 (spike)** of the [plan](https://claude.ai/artifact/6sRX4srBsrK2ESDEGVHbya). The CLI works today; the desktop app comes in stage 1.
+> Status: **Stage 1 (core loop)** of the [plan](https://claude.ai/artifact/6sRX4srBsrK2ESDEGVHbya): the `wb` CLI and the desktop app both work.
+
+![Workbench workspace: the Build Map in the middle, the agent's next step as a card on the right](docs/screenshots/workspace-paper.png)
 
 ## What works now
 
@@ -16,7 +18,23 @@ Workbench sits on top of your own repo and your own accounts. It works with **an
 | Agent adapters | `claude-sdk` gates every tool call in process. Agent CLIs run in a throwaway git worktree (your gitignored `.env` is not in it), and their diff comes back file by file. Claude Code and Gemini CLI also call `wb hook` before each tool. |
 | Build Map | tree-sitter maps of Next.js (app and pages router), Express, FastAPI and Flask: pages, API routes with methods and prefixes, Drizzle/SQLAlchemy/SQLModel/Prisma tables, LLM providers, services and deploy targets, with the edges between them. Unknown projects get an honest folder-level map marked `partial`. |
 
-## Try it
+## Desktop app
+
+```bash
+npm install
+npm run build -w @workbench/desktop
+npx electron apps/desktop /path/to/your/repo     # or open a repo from the Home screen
+```
+
+* **Build Map** in the centre: pages, routes, tables, AI and deploy, with the box the current step touches outlined in vermilion. Click a box to read its code and mark it **mine**; the agent must then ask before touching it, in any mode.
+* **Step stack** on the right: what the step does, why it needs you, the files, the risk and the diff. **Accept** (A), **Edit** (E) the agent's version before it lands, **Ask** (?) a question, **Reject** (R) with a note the agent reads, or **I'll write it** (W).
+* **Modes**: *Pilot* lets low-risk edits through on their own; *Pair* reviews everything and asks a one-line question on key steps (auth, data model, prompts, payments); *Learn* has the agent leave design decisions as stubs for you.
+* **Timeline**: every finished session is a commit; undo any of them.
+* **Paper** and **Ink** themes, compact or comfortable density, your Anthropic key encrypted by the OS keychain (Electron `safeStorage`), and a per-session budget.
+
+Preview the UI in a browser with sample data: `npm run dev:web -w @workbench/desktop`, then open `http://localhost:5173/#open,run`.
+
+## Try the CLI
 
 ```bash
 npm install
@@ -45,6 +63,7 @@ Add your own agent in `~/.workbench/config.json`:
 packages/core   gate, policy, secrets, git checkpoints, keychain, agent adapters
 packages/map    Build Map (tree-sitter, JS/TS and Python)
 apps/cli        the `wb` command
+apps/desktop    Electron app: main process (service.ts holds all logic), preload bridge, React UI
 fixtures/       sample projects used by tests and demos
 docs/           architecture notes
 ```
@@ -52,8 +71,8 @@ docs/           architecture notes
 ## Development
 
 ```bash
-npm test          # vitest, 50+ tests
+npm test          # vitest, 70+ tests (core, map, CLI, desktop backend and UI)
 npm run typecheck
 ```
 
-CI runs both on Ubuntu, macOS and Windows.
+CI runs both on Ubuntu, macOS and Windows, builds the desktop app, and on Linux launches the real Electron window on a sample repo.

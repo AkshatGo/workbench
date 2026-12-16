@@ -120,6 +120,7 @@ export class Gate {
       reason: d.reason,
       files,
       preview: preview === undefined ? undefined : redact(preview, this.opts.vault),
+      proposed: editableText(call, this.opts.vault),
       status: "pending",
       createdAt: new Date().toISOString(),
     };
@@ -208,6 +209,14 @@ function readIfSmall(root: string, p: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The text a write proposes, unless it carries a secret (editing a redacted copy would write the placeholder). */
+function editableText(call: ToolCall, vault?: SecretVault): string | undefined {
+  const i = call.input;
+  const text = call.tool === "Write" || call.tool === "ApplyChange" ? i.content : call.tool === "Edit" && !i.replace_all ? i.new_string : undefined;
+  if (typeof text !== "string") return undefined;
+  return redact(text, vault) === text ? text : undefined;
 }
 
 const countLines = (s: string) => (s === "" ? 0 : s.split("\n").length);

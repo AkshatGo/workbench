@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, symlinkSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { applyFromWorktree, changes, checkpoint, createWorktree, fileDiff, type FileChange } from "../git.ts";
 import { isSecretFile, redact } from "../secrets.ts";
@@ -210,12 +210,12 @@ export class CliAgentAdapter implements AgentAdapter {
           continue;
         }
         const diff = await fileDiff(wt.dir, change);
+        const content = change.kind === "deleted" ? undefined : await readFile(path.join(wt.dir, change.path), "utf8").catch(() => undefined);
         const r = await ctx.gate.check(
-          { tool: "ApplyChange", input: { file_path: path.join(ctx.root, change.path), change: change.kind, diff } },
+          { tool: "ApplyChange", input: { file_path: path.join(ctx.root, change.path), change: change.kind, diff, ...(content !== undefined && !content.includes("\0") ? { content } : {}) } },
           undefined,
           ctx.signal,
         );
-        q.push({ type: "card", card: r.card });
         if (r.allowed) {
           accepted.push(change);
           if (typeof r.updatedInput?.content === "string") edited.set(change.path, r.updatedInput.content);

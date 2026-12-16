@@ -21,3 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build -w @workbench/desktop
+      - name: Desktop smoke test (real Electron window)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1440x900x24" npm run smoke -w @workbench/desktop

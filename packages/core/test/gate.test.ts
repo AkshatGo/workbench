@@ -44,3 +44,20 @@ describe("gate", () => {
     expect(approver.seen[0]!.preview).not.toContain("super-secret-value-123");
   });
 });
+
+describe("editable proposals", () => {
+  const root = tempRepo({ "a.ts": "x\n" });
+  it("carries the full proposed text so an edit never truncates the file", async () => {
+    const approver = new ScriptedApprover();
+    const gate = new Gate({ root, approver });
+    const content = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
+    await gate.check({ tool: "Write", input: { file_path: `${root}/a.ts`, content } });
+    expect(approver.seen[0]!.proposed).toBe(content);
+  });
+  it("does not offer editing when the text holds a secret", async () => {
+    const approver = new ScriptedApprover();
+    const gate = new Gate({ root, approver });
+    await gate.check({ tool: "Write", input: { file_path: `${root}/b.ts`, content: `const k = "sk-ant-api03-${"q".repeat(40)}";` } });
+    expect(approver.seen[0]!.proposed).toBeUndefined();
+  });
+});

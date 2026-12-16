@@ -7,3 +7,4 @@ coverage/
 *.log
 .DS_Store
 .workbench-tmp/
+apps/desktop/dist/

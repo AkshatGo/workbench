@@ -1,0 +1,80 @@
+/*
+ * Workbench design tokens. A technical drawing: paper or ink ground, thin
+ * rules, mono labels. Colour is reserved for meaning, once each:
+ *   --agent  vermilion  anything the agent proposes
+ *   --mine   teal       anything you own, wrote or accepted
+ *   --warn   amber      warnings
+ *   --fail   red        failures and blocked actions only
+ */
+:root,
+[data-theme="paper"] {
+  --bg: #f3f0e8;
+  --surface: #fbf9f4;
+  --surface-2: #efebe1;
+  --ink: #22201c;
+  --ink-2: #57534a;
+  --ink-3: #7a7569;
+  --rule: #d9d3c5;
+  --rule-strong: #aaa392;
+  --grid: #d2cbbb;
+  --agent: #c7401c;
+  --agent-tint: rgba(199, 64, 28, 0.08);
+  --mine: #0f7169;
+  --mine-tint: rgba(15, 113, 105, 0.09);
+  --warn: #9a6512;
+  --warn-tint: rgba(183, 121, 31, 0.12);
+  --fail: #b3261e;
+  --fail-tint: rgba(179, 38, 30, 0.08);
+  --focus: #22201c;
+  --shadow: 0 1px 0 rgba(34, 32, 28, 0.06);
+  color-scheme: light;
+}
+
+[data-theme="ink"] {
+  --bg: #0f141e;
+  --surface: #141b27;
+  --surface-2: #19212f;
+  --ink: #e9e6dd;
+  --ink-2: #b0b6c1;
+  --ink-3: #8a93a3;
+  --rule: #263042;
+  --rule-strong: #3d4a5f;
+  --grid: #222c3c;
+  --agent: #ff7046;
+  --agent-tint: rgba(255, 112, 70, 0.1);
+  --mine: #43c7b8;
+  --mine-tint: rgba(67, 199, 184, 0.1);
+  --warn: #f0b44a;
+  --warn-tint: rgba(240, 180, 74, 0.12);
+  --fail: #ff6b63;
+  --fail-tint: rgba(255, 107, 99, 0.1);
+  --focus: #e9e6dd;
+  --shadow: none;
+  color-scheme: dark;
+}
+
+:root {
+  --font-head: "Space Grotesk", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --rail: 56px;
+  --panel: 400px;
+  --top: 44px;
+  --hair: 1px;
+  --radius: 2px;
+  --pad: 12px;
+  --gap: 8px;
+  --fs-xs: 11px;
+  --fs-s: 12px;
+  --fs-m: 13px;
+  --fs-l: 15px;
+  --fs-xl: 22px;
+}
+
+[data-density="comfortable"] {
+  --pad: 16px;
+  --gap: 12px;
+  --fs-s: 13px;
+  --fs-m: 14px;
+  --fs-l: 16px;
+}

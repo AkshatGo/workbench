@@ -34,6 +34,12 @@ export interface StepCard {
   files: string[];
   /** Unified-style preview of the change, when there is one. */
   preview?: string;
+  /**
+   * The full text this step would write (new file content, or the replacement
+   * block), so the developer can edit it before accepting. Absent when the
+   * text contains a secret or the step is not a plain text write.
+   */
+  proposed?: string;
   /** Set when the step touches code the developer marked as theirs. */
   owned?: boolean;
   /** Pair mode: the kind of key step and an optional question about it. */

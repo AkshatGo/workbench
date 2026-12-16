@@ -15,7 +15,7 @@ import path from "node:path";
 const SERVICE = "workbench";
 
 export interface KeyStore {
-  backend: "macos-keychain" | "secret-service" | "file";
+  backend: "macos-keychain" | "secret-service" | "os-keychain" | "file";
   get(account: string): Promise<string | null>;
   set(account: string, value: string): Promise<void>;
   delete(account: string): Promise<void>;

@@ -1,0 +1,149 @@
+{
+  "map": {
+    "root": "/home/dev/next-rag",
+    "languages": [
+      "javascript"
+    ],
+    "frameworks": [
+      "drizzle",
+      "nextjs"
+    ],
+    "coverage": "full",
+    "notes": [],
+    "boxes": [
+      {
+        "id": "page:/",
+        "lane": "pages",
+        "label": "/",
+        "detail": "Page",
+        "file": "src/app/page.tsx",
+        "line": 1
+      },
+      {
+        "id": "page:/about",
+        "lane": "pages",
+        "label": "/about",
+        "detail": "Page",
+        "file": "src/app/(marketing)/about/page.tsx",
+        "line": 1
+      },
+      {
+        "id": "api:/api/docs/[id]",
+        "lane": "api",
+        "label": "GET /api/docs/[id]",
+        "detail": "Next.js route handler",
+        "file": "src/app/api/docs/[id]/route.ts",
+        "line": 1
+      },
+      {
+        "id": "api:/api/ask",
+        "lane": "api",
+        "label": "POST /api/ask",
+        "detail": "Next.js route handler",
+        "file": "src/app/api/ask/route.ts",
+        "line": 1
+      },
+      {
+        "id": "table:chunks",
+        "lane": "data",
+        "label": "chunks",
+        "detail": "Table (Drizzle)",
+        "file": "src/db/schema.ts",
+        "line": 4
+      },
+      {
+        "id": "table:documents",
+        "lane": "data",
+        "label": "documents",
+        "detail": "Table (Drizzle)",
+        "file": "src/db/schema.ts",
+        "line": 3
+      },
+      {
+        "id": "data:Postgres (Neon)",
+        "lane": "data",
+        "label": "Postgres (Neon)",
+        "detail": "Database"
+      },
+      {
+        "id": "table:users",
+        "lane": "data",
+        "label": "users",
+        "detail": "Table (Drizzle)",
+        "file": "src/db/schema.ts",
+        "line": 5
+      },
+      {
+        "id": "ai:Anthropic",
+        "lane": "ai",
+        "label": "Anthropic",
+        "detail": "LLM provider"
+      },
+      {
+        "id": "deploy:Vercel",
+        "lane": "deploy",
+        "label": "Vercel",
+        "detail": "Deploy config (vercel.json)",
+        "file": "vercel.json",
+        "line": 1
+      }
+    ],
+    "edges": [
+      {
+        "from": "api:/api/ask",
+        "to": "ai:Anthropic",
+        "via": "src/lib/rag.ts imports @anthropic-ai/sdk"
+      },
+      {
+        "from": "api:/api/ask",
+        "to": "table:chunks",
+        "via": "uses chunks (src/db/schema.ts)"
+      },
+      {
+        "from": "api:/api/ask",
+        "to": "table:documents",
+        "via": "uses documents (src/db/schema.ts)"
+      },
+      {
+        "from": "api:/api/ask",
+        "to": "data:Postgres (Neon)",
+        "via": "src/db/index.ts imports @neondatabase/serverless"
+      },
+      {
+        "from": "api:/api/docs/[id]",
+        "to": "table:documents",
+        "via": "uses documents (src/db/schema.ts)"
+      },
+      {
+        "from": "api:/api/docs/[id]",
+        "to": "data:Postgres (Neon)",
+        "via": "src/db/index.ts imports @neondatabase/serverless"
+      },
+      {
+        "from": "page:/",
+        "to": "api:/api/docs/[id]",
+        "via": "fetch /api/docs/42 (src/app/page.tsx:8)"
+      },
+      {
+        "from": "page:/",
+        "to": "api:/api/ask",
+        "via": "fetch /api/ask (src/components/AskBox.tsx:3)"
+      }
+    ],
+    "stats": {
+      "files": 11,
+      "parsed": 8,
+      "ms": 112
+    }
+  },
+  "files": {
+    "src/app/page.tsx": "\"use client\";\nimport { useState } from \"react\";\nimport { AskBox } from \"@/components/AskBox\";\n\nexport default function Home() {\n  const [docs, setDocs] = useState([]);\n  async function load() {\n    const r = await fetch(\"/api/docs/42\");\n    setDocs(await r.json());\n  }\n  return <main><AskBox /><button onClick={load}>Load</button></main>;\n}\n",
+    "src/app/(marketing)/about/page.tsx": "export default function About() { return <p>About</p>; }\n",
+    "src/app/api/docs/[id]/route.ts": "import { db } from \"@/db\";\nimport { documents } from \"@/db/schema\";\nimport { eq } from \"drizzle-orm\";\n\nexport const GET = async (_req: Request, { params }: { params: { id: string } }) => {\n  const rows = await db.select().from(documents).where(eq(documents.id, Number(params.id)));\n  return Response.json(rows);\n};\n",
+    "src/app/api/ask/route.ts": "import { NextResponse } from \"next/server\";\nimport { answer } from \"@/lib/rag\";\n\nexport async function POST(req: Request) {\n  const { q } = await req.json();\n  return NextResponse.json({ answer: await answer(q) });\n}\n",
+    "src/db/schema.ts": "import { pgTable, serial, text, integer, vector } from \"drizzle-orm/pg-core\";\n\nexport const documents = pgTable(\"documents\", { id: serial(\"id\").primaryKey(), title: text(\"title\") });\nexport const chunks = pgTable(\"chunks\", { id: serial(\"id\").primaryKey(), docId: integer(\"doc_id\"), embedding: vector(\"embedding\", { dimensions: 1024 }) });\nexport const users = pgTable(\"users\", { id: serial(\"id\").primaryKey() });\n",
+    "vercel.json": "{}\n",
+    "src/lib/rag.ts": "import Anthropic from \"@anthropic-ai/sdk\";\nimport { db } from \"../db\";\nimport { chunks, documents } from \"../db/schema\";\n\nconst client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });\n\nexport async function answer(q: string) {\n  const ctx = await db.select().from(chunks).limit(5);\n  const msg = await client.messages.create({ model: \"claude-haiku-5-5\", max_tokens: 500, messages: [{ role: \"user\", content: q + JSON.stringify(ctx) }] });\n  void documents;\n  return msg.content;\n}\n",
+    "src/db/index.ts": "import { neon } from \"@neondatabase/serverless\";\nimport { drizzle } from \"drizzle-orm/neon-http\";\nexport const db = drizzle(neon(process.env.DATABASE_URL!));\n"
+  }
+}
