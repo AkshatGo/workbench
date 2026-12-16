@@ -73,16 +73,18 @@ export async function vulture(root: string, pyFiles: string[]): Promise<{ findin
     const [, file, ln, what, name, conf] = m;
     if (what === "variable" && Number(conf) === 100) continue; // unused arguments: noise, not junk
     // A decorated function is registered with a framework (a route, a CLI command, a fixture): not junk.
-    const rel = file!.replace(/\\/g, "/").replace(/^\.\//, "");
+    // vulture may print absolute paths (Windows, short 8.3 names): map them back to a project file.
+    const norm = file!.replace(/\\/g, "/").replace(/^\.\//, "");
+    const rel = pyFiles.includes(norm) ? norm : (pyFiles.filter((f) => norm.endsWith("/" + f)).sort((a, b) => b.length - a.length)[0] ?? norm);
     const src = linesOf(rel);
     let k = Number(ln) - 2;
-    while (k >= 0 && src[k]!.trim() === "") k--;
-    if (k >= 0 && src[k]!.trim().startsWith("@")) continue;
+    while (k >= 0 && (src[k] ?? "").trim() === "") k--;
+    if (k >= 0 && (src[k] ?? "").trim().startsWith("@")) continue;
     const block = what === "function" || what === "class" ? pyBlock(src, Number(ln)) : null;
     findings.push({
       kind: "unused-code",
       title: `${what} ${name} is never used`,
-      file: file!.replace(/\\/g, "/").replace(/^\.\//, ""),
+      file: rel,
       line: Number(ln),
       evidence: `Nothing in the project calls or reads ${name}.`,
       confidence: Number(conf) >= 90 ? "high" : "medium",

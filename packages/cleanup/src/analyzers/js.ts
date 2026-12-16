@@ -114,6 +114,7 @@ export async function jscpd(root: string, files: string[]): Promise<{ findings: 
     const file = path.join(out, "jscpd-report.json");
     if (!existsSync(file)) return { findings: [], skipped: firstLine(r.stderr) || "jscpd did not return a report" };
     const report = JSON.parse(readFileSync(file, "utf8")) as { duplicates?: JscpdDup[] };
+    for (const d of report.duplicates ?? []) for (const f of [d.firstFile, d.secondFile]) f.name = f.name.replace(/\\/g, "/").replace(/^\.\//, "");
     return {
       findings: (report.duplicates ?? []).map((d) => ({
         kind: "duplicate" as const,
