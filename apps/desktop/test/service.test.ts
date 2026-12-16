@@ -342,5 +342,18 @@ describe("desktop backend service", () => {
     await svc.doctor(true);
     await expect(svc.startSession({ task: "x", agent: "fake", mode: "pair", budgetUsd: 1 })).rejects.toThrow(/Fix the setup first: git is not installed/);
   });
+
+  it("gives diagnostics for a bug report with no paths or keys", async () => {
+    const { root, svc } = await setup();
+    await svc.setKey("sk-ant-api03-" + "D".repeat(60));
+    await svc.openProject(root);
+    const d = await svc.diagnostics();
+    expect(d).toMatch(/^Workbench .* on /);
+    expect(d).toContain("Project open: yes");
+    expect(d).not.toContain(root);
+    expect(d).not.toContain(tmpdir());
+    expect(d).not.toContain("DDDDDDDD");
+    expect((await svc.account.status()).state).toBe("unavailable");
+  });
 });
 

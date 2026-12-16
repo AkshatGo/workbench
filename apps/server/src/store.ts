@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Plan } from "@workbench/core/licence";
+import type { Plan } from "@workbench/licence";
 import type { Db } from "./db.ts";
 
 export interface User {

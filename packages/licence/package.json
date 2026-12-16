@@ -1,0 +1,10 @@
+{
+  "name": "@workbench/licence",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Signed Workbench licences: the server signs, the app verifies offline. No dependencies.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

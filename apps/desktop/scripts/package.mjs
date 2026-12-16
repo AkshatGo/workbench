@@ -52,7 +52,8 @@ const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
 // CI passes unset secrets as empty strings; electron-builder would read those as "sign with nothing".
 for (const k of ["CSC_LINK", "CSC_KEY_PASSWORD", "WIN_CSC_LINK", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
-  "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "WB_AZURE_ENDPOINT", "WB_AZURE_ACCOUNT", "WB_AZURE_PROFILE", "WB_CRASH_URL"]) {
+  "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "WB_AZURE_ENDPOINT", "WB_AZURE_ACCOUNT", "WB_AZURE_PROFILE", "WB_CRASH_URL",
+  "WB_SERVER_URL", "WB_LICENCE_PUBLIC_KEY", "WB_SUPPORT_URL"]) {
   if (process.env[k] === "") delete process.env[k];
 }
 

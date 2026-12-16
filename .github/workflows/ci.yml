@@ -30,3 +30,14 @@ jobs:
       - name: Desktop smoke test (real Electron window)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1440x900x24" npm run smoke -w @workbench/desktop
+  server-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the server image
+        run: docker build -f apps/server/Dockerfile -t workbench-server .
+      - name: Start it and check health
+        run: |
+          docker run -d --rm -p 8787:8787 -e WB_DEV=1 --name wbs workbench-server
+          for i in $(seq 1 30); do curl -fsS localhost:8787/health && exit 0; sleep 2; done
+          docker logs wbs; exit 1

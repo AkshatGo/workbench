@@ -22,6 +22,7 @@ await esbuild({
   define: {
     __CRASH_URL__: JSON.stringify(process.env.WB_CRASH_URL ?? (process.env.WB_SERVER_URL ? `${process.env.WB_SERVER_URL.replace(/\/$/, "")}/crash` : "")),
     __SERVER_URL__: JSON.stringify((process.env.WB_SERVER_URL ?? "").replace(/\/$/, "")),
+    __SUPPORT_URL__: JSON.stringify(process.env.WB_SUPPORT_URL || "https://github.com/AkshatGo/workbench/issues/new/choose"),
     __LICENCE_PUBLIC_KEY__: JSON.stringify((process.env.WB_LICENCE_PUBLIC_KEY ?? "").replace(/\\n/g, "\n")),
   },
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },

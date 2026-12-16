@@ -1,0 +1,11 @@
+name: Idea or question
+description: Suggest something, or ask how to do something.
+labels: [idea]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What are you trying to do?
+      description: The situation you were in, from your side. What would make it faster, clearer or more under your control?
+    validations:
+      required: true

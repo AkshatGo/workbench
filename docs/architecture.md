@@ -66,6 +66,16 @@ Every child process goes through `spawnCommand` / `runCommand` in `packages/core
 
 `UpdateController` (`src/main/updates.ts`) wraps electron-updater with `autoDownload` and `autoInstallOnAppQuit` off. The policy setting decides the rest; `install()` refuses while a session or cloud step is running. `CrashReports` (`src/main/crash.ts`) records main, renderer, window and child-process crashes to the app data folder after scrubbing: URL credentials and query strings first, then `redact` with the project's env values, then the project path, the home folder and other user names in paths. It keeps 20 and sends only when the setting is on and the build has an endpoint (`WB_CRASH_URL` at build time).
 
+## Server, accounts and Pro
+
+`apps/server` (Hono on Node, Postgres; PGlite in tests and `npm run dev`) is the only server. Sign-in is GitHub's device flow run by the server, so neither GitHub's device code nor its token reaches the app. Sessions are random tokens stored as hashes. `GET /me` returns a licence signed with Ed25519 (`packages/licence`), which the app verifies offline with the public key built into the release; it lasts 14 days. Payments: Razorpay subscriptions (INR, UPI Autopay) and Stripe Checkout (USD); only HMAC-verified, once-only webhooks change a plan or grant credits. The credits endpoint is Anthropic-compatible: the app sets its base URL there and sends its session as the key; the server forwards with its own key and debits from `usage` only. `GET /me/export` and `DELETE /me` cover the DPDP rights to access and erasure.
+
+In the app, `src/main/account.ts` holds the session in the keychain and the licence in the data folder. `WorkbenchService.modelAccess()` uses your own key first, then Pro credits.
+
+## No secrets to the model
+
+`ClaudeSdkAdapter` starts a local hop (`packages/core/src/redact-proxy.ts`) for each session and points the SDK's `ANTHROPIC_BASE_URL` at it. The hop redacts the system prompt and every user-side block (tool results carry file contents and command output) with the session's vault, after learning connection-URL passwords from the whole request, then forwards to Anthropic or to Workbench's credits endpoint. Assistant turns pass unchanged so thinking signatures stay valid. Coach models are wrapped in `guardedModel`. `packages/core/test/no-secrets-in-model-requests.test.ts` is the launch criterion.
+
 ## Known gaps, tracked for later stages
 
 * The Claude SDK adapter has been tested against a scripted stand-in for the SDK, not yet against the live API (needs a key). Same for the Claude Code, Codex and Gemini presets.
@@ -75,4 +85,5 @@ Every child process goes through `spawnCommand` / `runCommand` in `packages/core
 * Providers are tested against a recorded fake of each API, not yet live (no tokens in CI). Supabase and Railway adapters come later.
 * In the desktop app, agent CLIs run diff-only (no per-tool hook yet); the CLI passes `wb hook` to Claude Code and Gemini CLI.
 * Installers are built and launched on Linux in CI; macOS and Windows installers are built by the release workflow but need signing certificates to install without warnings. The update feed needs a public releases repo (or the Stage 6 server).
+* Payment providers and GitHub sign-in are tested against fakes of their APIs; run each once against its sandbox before launch.
 * An MCP server exposing Workbench (map, gate, step cards) to any MCP-capable agent is planned so agents can ask Workbench directly.

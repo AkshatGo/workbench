@@ -1,0 +1,34 @@
+# Render blueprint for Workbench's server (optional; any Docker host works).
+services:
+  - type: web
+    name: workbench-server
+    runtime: docker
+    dockerfilePath: apps/server/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: WB_PUBLIC_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: WB_LICENCE_PRIVATE_KEY
+        sync: false
+      - key: WB_GITHUB_CLIENT_ID
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_PLAN_ID
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_ID
+        sync: false

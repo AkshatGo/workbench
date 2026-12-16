@@ -25,6 +25,8 @@ Workbench sits on top of your own repo and your own accounts. It works with **an
 | Toolchain doctor | Before a session: git (and long paths on Windows), your name on commits, the Node version the project asks for, its package manager, installed packages, uv and the Python env, and folder problems on Windows (OneDrive, spaces, non-ASCII, long paths). Each problem comes with a fix that runs through a Setup card (always high risk), using winget or Homebrew, never sudo. `wb doctor [--fix]`. |
 | Installers and updates | Signed installers for macOS (dmg, notarized), Windows (NSIS, per-user) and Linux (AppImage, deb) from one release workflow. Updates are yours to choose: *ask* (default) checks and waits for your click to download and restart, *automatic* installs on quit, *off* never checks. A running step is never cut off. |
 | Crash reports | Off by default. Crashes are saved on your computer with secrets, paths, user names and URL credentials removed; you can read each one, exactly as it would be sent, and delete it. Sending only happens if you turn it on. |
+| Account and Pro (optional) | Sign in with GitHub (a code, no password). Pro gives monthly model credits so the built-in agent and coach need no key, paid in INR through Razorpay (UPI Autopay or card) or in USD through Stripe. Licences are signed and checked offline. Download or delete your data from Settings. |
+| No secrets to the model | The built-in agent's model traffic passes a local redaction hop, so file contents and command output lose their secrets before they leave the computer. An automated test plants secrets across a project and checks that none reach the model API. |
 | Sprint mode | A setting for a deadline: a timer, a scope cutter that keeps 30% for deploy and fixes and drops nice-to-haves first, questions off unless you keep them, keep-warm pings so a sleeping free host answers fast for the demo, and a README with the Build Map as its architecture diagram. |
 
 ## Desktop app
@@ -115,9 +117,18 @@ Pushing a tag `v<version>` (the version in `apps/desktop/package.json`) runs `.g
 
 The app ships unpacked (no asar) because agents and analyzers run as child processes from its folder. The Claude agent's native binary is most of the size (about 300 MB).
 
+## Docs
+
+* [User guide](docs/guide/README.md)
+* [Server setup](docs/server.md) and [launch checklist](docs/launch.md)
+* [Security review](docs/security/review.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md)
+* Drafts for legal review: [privacy notice](docs/legal/privacy.md), [terms](docs/legal/terms.md)
+
 ## Layout
 
 ```
+packages/licence  signed licences (no dependencies; shared by app and server)
+apps/server     Workbench's server: accounts, licences, payments, Pro credits, crash intake (Hono, Postgres)
 packages/core   gate, policy, secrets, git checkpoints, keychain, agent adapters
 packages/map    Build Map (tree-sitter, JS/TS and Python)
 packages/infra  providers (GitHub, Neon, auth, Vercel, Render), host choice, env wiring, Ship check, deploy, design lint, themes
@@ -132,7 +143,7 @@ docs/           architecture notes
 ## Development
 
 ```bash
-npm test          # vitest, about 170 tests (core, map, cleanup, infra, coach, CLI, desktop backend and UI)
+npm test          # vitest, about 190 tests (core, map, cleanup, infra, coach, CLI, server, desktop backend and UI)
 npm run typecheck
 ```
 

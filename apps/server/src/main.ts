@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { generateLicenceKeys } from "@workbench/core/licence";
+import { generateLicenceKeys } from "@workbench/licence";
 import { createApp, housekeeping } from "./app.ts";
 import { configFromEnv } from "./config.ts";
 import { migrate, pgliteDb, postgresDb } from "./db.ts";

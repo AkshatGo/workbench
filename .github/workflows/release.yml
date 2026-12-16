@@ -41,6 +41,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WB_RELEASES_REPO: ${{ vars.WB_RELEASES_REPO || github.repository }}
           WB_CRASH_URL: ${{ vars.WB_CRASH_URL }}
+          # Accounts and Pro: Workbench's server and the public half of its licence key (npm run keys -w @workbench/server).
+          WB_SERVER_URL: ${{ vars.WB_SERVER_URL }}
+          WB_LICENCE_PUBLIC_KEY: ${{ vars.WB_LICENCE_PUBLIC_KEY }}
+          WB_SUPPORT_URL: ${{ vars.WB_SUPPORT_URL }}
           # Optional signing. Without these the installers are unsigned and the OS warns on first run.
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}

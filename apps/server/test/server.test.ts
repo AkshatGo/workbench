@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { generateLicenceKeys, signLicence, verifyLicence } from "@workbench/core/licence";
+import { generateLicenceKeys, signLicence, verifyLicence } from "@workbench/licence";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp, housekeeping } from "../src/app.ts";
 import type { Config } from "../src/config.ts";
@@ -188,6 +188,10 @@ describe("payments", () => {
     const lic = verifyLicence(me.licence, keys.publicKey, clock);
     expect(lic.ok && lic.licence.plan).toBe("pro");
 
+    // No second subscription while one renews.
+    const again = await app.request("/billing/checkout", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ currency: "USD" }) });
+    expect(again.status).toBe(409);
+
     // Cancelling stops renewal at the end of the period; Pro stays until then.
     const c = await (await app.request("/billing/cancel", { method: "POST", headers: { authorization: `Bearer ${token}` } })).json() as any;
     expect(c.cancelled).toBe(1);
@@ -281,7 +285,15 @@ describe("managed credits", () => {
     expect((await ask(token, { model: "claude-opus-5-5", messages: [] }, "/v1/messages/count_tokens")).status).toBe(200);
   });
 
+  it("refuses premium options the credits do not cover", async () => {
+    const { token } = await proUser(5300);
+    const r = await ask(token, { model: "claude-opus-5-5", speed: "fast", max_tokens: 10, messages: [] });
+    expect(r.status).toBe(400);
+    expect((await r.json() as any).error.message).toMatch(/Fast mode/);
+  });
+
   it("prices tokens per model", () => {
+    expect(costMicro("claude-sonnet-5-5", { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, webSearches: 3 })).toBe(30_000);
     expect(costMicro("claude-haiku-5-5", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(100_000);
     expect(costMicro("unknown", { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 })).toBe(0);
   });
@@ -298,7 +310,7 @@ describe("managed credits", () => {
     await w.write(enc.encode('tokens":7}}}\n\ndata: {"type":"message_delta","usage":{"output_tokens":3}}\n'));
     await w.close();
     await read;
-    expect(got).toEqual({ input: 7, output: 3, cacheRead: 0, cacheWrite: 0 });
+    expect(got).toEqual({ input: 7, output: 3, cacheRead: 0, cacheWrite: 0, webSearches: 0 });
   });
 });
 

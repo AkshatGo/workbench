@@ -161,6 +161,19 @@ export class WorkbenchService {
     return { version: this.deps.version ?? "0.0.0", platform: process.platform, packaged: !!this.deps.updater, crashServer: !!this.deps.crashEndpoint };
   }
 
+  async diagnostics(): Promise<string> {
+    const [report, agents, account, settings] = await Promise.all([this.doctor().catch(() => null), this.agents().catch(() => []), this.account.status(), this.settings()]);
+    const lines = [
+      `Workbench ${this.deps.version ?? "dev"} on ${process.platform} ${process.arch}, Electron ${process.versions.electron ?? "-"}, Node ${process.versions.node}`,
+      `Mode ${settings.mode}, agent ${settings.agent}, updates ${settings.updates}, account ${account.state === "signed-in" ? account.plan : account.state}`,
+      `Agents: ${agents.map((a) => `${a.id} ${a.available ? "ok" : "missing"}`).join(", ") || "none"}`,
+      `Toolchain: ${report ? report.items.map((i) => `${i.id} ${i.status}`).join(", ") : "not checked"}`,
+      `Project open: ${this.root ? "yes" : "no"}`,
+    ];
+    // Only ids and statuses above; still, nothing leaves without the vault's pass.
+    return redact(lines.join("\n"), this.crashVault);
+  }
+
   /** Erasing an account needs the GitHub login typed out, so it never happens by a stray click. */
   async accountDelete(confirmLogin: string) {
     const s = await this.account.status();

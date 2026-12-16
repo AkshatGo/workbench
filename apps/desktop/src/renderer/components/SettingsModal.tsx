@@ -3,7 +3,7 @@ import type { AccountStatus, Settings, UpdateStatus } from "../../shared/api.ts"
 import { AccountSection } from "./Account.tsx";
 import { wb } from "../api.ts";
 import { IconClose } from "./Icons.tsx";
-import { CrashSection, UpdatesSection } from "./Release.tsx";
+import { CrashSection, HelpSection, UpdatesSection } from "./Release.tsx";
 
 interface Props {
   settings: Settings;
@@ -123,6 +123,7 @@ export function SettingsModal({ settings, keyInfo, onSettings, onKey, onClose, u
         </section>
         <UpdatesSection settings={settings} status={update} save={save} />
         <CrashSection settings={settings} save={save} />
+        <HelpSection />
       </div>
     </div>
   );

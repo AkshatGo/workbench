@@ -28,7 +28,8 @@ export function mockApi(): WorkbenchApi {
   if (hash.includes("ink")) settings = { ...settings, theme: "ink" };
   if (hash.includes("pilot")) settings = { ...settings, mode: "pilot" };
   let waiting: ((a: CardAnswer) => void) | null = null;
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // The preview paces itself like the real app; under tests it runs five times faster.
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, import.meta.env?.MODE === "test" ? ms / 5 : ms));
 
   const card = (over: Partial<StepCard>): StepCard => ({
     id: Math.random().toString(16).slice(2, 10),
@@ -496,6 +497,10 @@ export function mockApi(): WorkbenchApi {
       if (account.state !== "signed-in" || login !== account.login) throw new Error("Type your GitHub login exactly to confirm.");
       return setAccount({ state: "signed-out", consentVersion: "2026-12-16" });
     },
+    async diagnostics() {
+      return "Workbench 0.5.0 on win32 x64, Electron 45.7.0, Node 22.20.0\nMode pair, agent claude-sdk, updates ask, account signed-out\nAgents: claude-sdk ok, claude-code missing\nToolchain: git ok, node ok, js-deps fail\nProject open: yes";
+    },
+    async openSupport() {},
     async settings() {
       return settings;
     },

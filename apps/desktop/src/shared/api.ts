@@ -248,6 +248,10 @@ export interface WorkbenchApi {
   accountExport(): Promise<{ saved: boolean }>;
   /** Erase your account on the server. Type your GitHub login to confirm. */
   accountDelete(confirmLogin: string): Promise<AccountStatus>;
+  /** Version, OS, toolchain and agent status for a bug report: no paths, names or keys. */
+  diagnostics(): Promise<string>;
+  /** Open the place to report a problem or ask for help. */
+  openSupport(): Promise<void>;
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   onEvent(cb: (e: UiEvent) => void): () => void;
@@ -322,6 +326,8 @@ export const CHANNELS = [
   "accountCancelPro",
   "accountExport",
   "accountDelete",
+  "diagnostics",
+  "openSupport",
   "settings",
   "saveSettings",
 ] as const satisfies ReadonlyArray<Exclude<keyof WorkbenchApi, "onEvent">>;

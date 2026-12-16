@@ -8,13 +8,18 @@ export interface Usage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** Server-side web searches, billed per search. */
+  webSearches?: number;
 }
+
+/** $10 per 1,000 web searches. */
+const WEB_SEARCH_MICRO = 10_000;
 
 /** Cost in millionths of a dollar (prices are dollars per million tokens). */
 export function costMicro(model: string, u: Usage): number {
   const p = PRICES[model];
   if (!p) return 0;
-  return Math.ceil(u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite);
+  return Math.ceil(u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite + (u.webSearches ?? 0) * WEB_SEARCH_MICRO);
 }
 
 const anthropicError = (status: number, type: string, message: string) =>
@@ -42,7 +47,11 @@ export async function proxyMessages(
   if (raw.length > MAX_BODY) return anthropicError(413, "request_too_large", "Request too large.");
   let model = "";
   try {
-    model = String((JSON.parse(raw) as { model?: unknown }).model ?? "");
+    const body = JSON.parse(raw) as { model?: unknown; speed?: unknown; service_tier?: unknown };
+    model = String(body.model ?? "");
+    // Premium-priced options are not part of the credits; refuse rather than bill them at the standard rate.
+    if (body.speed !== undefined && body.speed !== "standard") return anthropicError(400, "invalid_request_error", "Fast mode is not included in Workbench credits.");
+    if (body.service_tier !== undefined && body.service_tier !== "auto" && body.service_tier !== "standard_only") return anthropicError(400, "invalid_request_error", "That service tier is not included in Workbench credits.");
   } catch {
     return anthropicError(400, "invalid_request_error", "Body is not JSON.");
   }
@@ -81,6 +90,7 @@ interface RawUsage {
   output_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
+  server_tool_use?: { web_search_requests?: number };
 }
 
 function readUsage(u: RawUsage | undefined, prev: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }): Usage {
@@ -90,6 +100,7 @@ function readUsage(u: RawUsage | undefined, prev: Usage = { input: 0, output: 0,
     output: Math.max(prev.output, u.output_tokens ?? 0),
     cacheRead: Math.max(prev.cacheRead, u.cache_read_input_tokens ?? 0),
     cacheWrite: Math.max(prev.cacheWrite, u.cache_creation_input_tokens ?? 0),
+    webSearches: Math.max(prev.webSearches ?? 0, u.server_tool_use?.web_search_requests ?? 0),
   };
 }
 
@@ -114,7 +125,8 @@ export function usageTap(onDone: (u: Usage) => void | Promise<void>): TransformS
       }
     }
   };
-  return new TransformStream({
+  // `cancel` is in the Streams spec and Node; the bundled DOM types lag behind.
+  const transformer: import("node:stream/web").Transformer<Uint8Array, Uint8Array> & { cancel?: () => Promise<void> } = {
     transform(chunk, ctrl) {
       ctrl.enqueue(chunk);
       scan(decoder.decode(chunk, { stream: true }));
@@ -123,5 +135,10 @@ export function usageTap(onDone: (u: Usage) => void | Promise<void>): TransformS
       scan(decoder.decode() + "\n");
       await onDone(usage);
     },
-  });
+    // The app stopped reading (a stopped session): bill what was used so far.
+    async cancel() {
+      await onDone(usage);
+    },
+  };
+  return new TransformStream(transformer);
 }

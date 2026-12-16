@@ -10,6 +10,7 @@ import { WorkbenchService } from "./service.ts";
 declare const __CRASH_URL__: string;
 declare const __SERVER_URL__: string;
 declare const __LICENCE_PUBLIC_KEY__: string;
+declare const __SUPPORT_URL__: string;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RENDERER = path.join(here, "renderer", "index.html");
@@ -197,6 +198,11 @@ app.whenReady().then(async () => {
       return { saved: true };
     },
     accountDelete: (login) => service.accountDelete(String(login ?? "")),
+    diagnostics: () => service.diagnostics(),
+    openSupport: async () => {
+      const url = typeof __SUPPORT_URL__ === "string" ? __SUPPORT_URL__ : "";
+      if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    },
     settings: () => service.settings(),
     saveSettings: (p) => service.saveSettings(p),
   };

@@ -22,7 +22,7 @@ type CoachApi = Pick<
   | "writeReadme"
 >;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, import.meta.env?.MODE === "test" ? ms / 5 : ms));
 
 /**
  * Idea Room, Recap and Sprint for the browser preview. Hash flags:

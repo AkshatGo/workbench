@@ -1,0 +1,26 @@
+name: Something is wrong
+description: Workbench did something unexpected or broke.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: 1. Open a Next.js repo 2. Run Cleanup 3. ...
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Help → Copy diagnostics. They hold no paths, names, code or keys.
+      render: text
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: Never paste API keys, tokens or .env contents here. Security problems go to SECURITY.md instead.

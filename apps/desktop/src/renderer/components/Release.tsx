@@ -188,3 +188,46 @@ export function catchRendererErrors(): () => void {
     window.removeEventListener("unhandledrejection", onRejection);
   };
 }
+
+/** Settings → Help: where to report a problem, and what to paste into it. */
+export function HelpSection() {
+  const [diag, setDiag] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  return (
+    <section aria-label="Help">
+      <span className="label">Help</span>
+      <span className="dim" style={{ fontSize: 12 }}>
+        Something wrong or confusing? Report it with the diagnostics below: version, system, toolchain and agent status. No paths, names, code or keys.
+      </span>
+      <div className="list-row">
+        <span className="grow" />
+        <button
+          className="btn ghost"
+          onClick={async () => {
+            const d = await wb.diagnostics();
+            setDiag(d);
+            try {
+              await navigator.clipboard.writeText(d);
+              setCopied(true);
+            } catch {
+              setCopied(false);
+            }
+          }}
+        >
+          Copy diagnostics
+        </button>
+        <button className="btn" onClick={() => void wb.openSupport()}>
+          Report a problem
+        </button>
+      </div>
+      {diag && (
+        <>
+          {copied && <span className="dim" style={{ fontSize: 12 }}>Copied. Paste it into your report.</span>}
+          <pre className="manual" aria-label="Diagnostics">
+            {diag}
+          </pre>
+        </>
+      )}
+    </section>
+  );
+}

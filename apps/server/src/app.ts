@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { LICENCE_TTL_SECONDS, signLicence } from "@workbench/core/licence";
+import { LICENCE_TTL_SECONDS, signLicence } from "@workbench/licence";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -30,7 +30,7 @@ export function createApp(deps: Deps): Hono<Env> {
   const fetch = deps.fetch ?? globalThis.fetch;
   const now = deps.now ?? Date.now;
   const billing = new Billing(db, cfg, fetch, now);
-  const limits = { auth: new RateLimiter(20, 60_000, now), crash: new RateLimiter(10, 3600_000, now), api: new RateLimiter(120, 60_000, now) };
+  const limits = { auth: new RateLimiter(20, 60_000, now), poll: new RateLimiter(30, 60_000, now), crash: new RateLimiter(10, 3600_000, now), api: new RateLimiter(120, 60_000, now) };
   const app = new Hono<Env>();
 
   app.use(secureHeaders());
@@ -41,7 +41,8 @@ export function createApp(deps: Deps): Hono<Env> {
     console.error(`[${c.req.method} ${c.req.path}] ${err.name}`); // never the body or the message: either could hold user data
     return c.json({ error: "Something went wrong on the Workbench server." }, 500);
   });
-  const ip = (c: Context) => c.req.header("fly-client-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  // The left of X-Forwarded-For is whatever the client sent; only the entry our host's proxy appended (the last) can be trusted.
+  const ip = (c: Context) => c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
 
   app.get("/health", (c) => c.json({ ok: true }));
 
@@ -71,6 +72,7 @@ export function createApp(deps: Deps): Hono<Env> {
   });
 
   app.post("/auth/device/poll", bodyLimit({ maxSize: 1024 }), async (c) => {
+    if (!limits.poll.take(ip(c))) return c.json({ state: "slow_down" });
     const { id } = (await c.req.json().catch(() => ({}))) as { id?: string };
     const row = (await db.query<{ github_device_code: string; consent_version: string; device: string; expired: boolean }>(
       "select github_device_code, consent_version, device, expires_at < to_timestamp($2) as expired from device_auth where id = $1",
@@ -144,6 +146,8 @@ export function createApp(deps: Deps): Hono<Env> {
   authed.post("/billing/checkout", bodyLimit({ maxSize: 1024 }), async (c) => {
     const { currency } = (await c.req.json().catch(() => ({}))) as { currency?: string };
     if (currency !== "INR" && currency !== "USD") return c.json({ error: "Pick INR or USD." }, 400);
+    const acct = await account(c.get("user"));
+    if (acct.plan === "pro" && acct.renews) return c.json({ error: "You already have Pro." }, 409);
     return c.json(await billing.checkout(c.get("user"), currency));
   });
 
@@ -184,7 +188,13 @@ export function createApp(deps: Deps): Hono<Env> {
   authed.delete("/me", async (c) => {
     const user = c.get("user");
     const subs = (await subscriptionsOf(db, user.id)).filter((s) => !["cancelled", "canceled", "completed", "expired"].includes(s.status));
-    for (const s of subs) await billing.cancel(s, true);
+    for (const s of subs) {
+      // A subscription that can still charge must be cancelled first; one that never started may not be cancellable.
+      const charging = ["active", "trialing", "authenticated", "pending", "past_due", "halted"].includes(s.status);
+      await billing.cancel(s, true).catch((e) => {
+        if (charging) throw e;
+      });
+    }
     await db.query("delete from users where id = $1", [user.id]); // sessions, subscriptions, credits, ledger cascade
     return c.json({ deleted: true });
   });
