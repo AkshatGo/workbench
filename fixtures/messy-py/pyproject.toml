@@ -1,0 +1,7 @@
+[project]
+name = "messy-py"
+version = "0.1.0"
+dependencies = ["requests", "rich"]
+
+[tool.deptry]
+known_first_party = ["app"]

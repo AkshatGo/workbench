@@ -17,16 +17,21 @@ export interface BuildOptions {
 }
 
 /** Scan a project and produce its Build Map. */
-export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise<BuildMap> {
-  const t0 = Date.now();
+export interface ProjectFacts {
+  root: string;
+  files: string[];
+  facts: Map<string, FileFacts>;
+  resolver: Resolver;
+  notes: string[];
+}
+
+/** Parse every source file once. Shared by the Build Map and Cleanup. */
+export async function collectFacts(rootIn: string, opts: BuildOptions = {}): Promise<ProjectFacts> {
   const root = path.resolve(rootIn);
   const all = listFiles(root, opts.maxFiles ?? MAX_FILES);
   const notes: string[] = [];
   if (all.truncated) notes.push(`Only the first ${opts.maxFiles ?? MAX_FILES} files were scanned.`);
-
-  // 1. Facts per source file.
   const facts = new Map<string, FileFacts>();
-  let parsed = 0;
   for (const rel of all.files) {
     const g = grammarFor(rel);
     if (!g) continue;
@@ -35,17 +40,25 @@ export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise
     const src = readFileSync(abs, "utf8");
     try {
       facts.set(rel, g === "python" ? await pyFacts(rel, src) : await jsFacts(rel, src, g));
-      parsed++;
     } catch {
       notes.push(`Could not parse ${rel}.`);
     }
   }
+  return { root, files: all.files, facts, resolver: new Resolver(root, new Set(all.files)), notes };
+}
+
+/** Scan a project and produce its Build Map. */
+export async function buildMap(rootIn: string, opts: BuildOptions = {}): Promise<BuildMap> {
+  const t0 = Date.now();
+  const collected = await collectFacts(rootIn, opts);
+  const { root, facts, resolver, notes } = collected;
+  const all = { files: collected.files };
+  const parsed = facts.size;
 
   const languages: BuildMap["languages"] = [];
   if ([...facts.values()].some((f) => f.lang === "javascript")) languages.push("javascript");
   if ([...facts.values()].some((f) => f.lang === "python")) languages.push("python");
 
-  const resolver = new Resolver(root, new Set(all.files));
   const frameworks = new Set<Framework>();
   const deps = readDeps(root);
   if (deps.has("next")) frameworks.add("nextjs");
