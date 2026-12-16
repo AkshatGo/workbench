@@ -33,6 +33,8 @@ export interface AgentRunContext {
   budgetUsd?: number;
   model?: string;
   signal?: AbortSignal;
+  /** Extra instructions for the agent (mode, project conventions). */
+  instructions?: string;
 }
 
 export interface AgentInfo {

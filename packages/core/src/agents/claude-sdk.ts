@@ -103,7 +103,7 @@ export class ClaudeSdkAdapter implements AgentAdapter {
       settingSources: [],
       canUseTool,
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
-      systemPrompt: { type: "preset", preset: "claude_code", append: WORKBENCH_SYSTEM_PROMPT },
+      systemPrompt: { type: "preset", preset: "claude_code", append: ctx.instructions ? `${WORKBENCH_SYSTEM_PROMPT}\n\n${ctx.instructions}` : WORKBENCH_SYSTEM_PROMPT },
       env: agentEnv(this.opts.apiKey ?? process.env.ANTHROPIC_API_KEY),
       abortController: abort,
       ...(ctx.model ? { model: ctx.model } : {}),

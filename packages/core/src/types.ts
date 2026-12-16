@@ -17,7 +17,7 @@ export interface ToolCall {
   input: Record<string, unknown>;
 }
 
-export type CardStatus = "pending" | "accepted" | "rejected" | "denied" | "auto";
+export type CardStatus = "pending" | "accepted" | "rejected" | "denied" | "auto" | "self";
 
 /** One step card: what the agent wants to do, shown before it happens. */
 export interface StepCard {
@@ -34,6 +34,11 @@ export interface StepCard {
   files: string[];
   /** Unified-style preview of the change, when there is one. */
   preview?: string;
+  /** Set when the step touches code the developer marked as theirs. */
+  owned?: boolean;
+  /** Pair mode: the kind of key step and an optional question about it. */
+  keyStep?: KeyStep;
+  question?: string;
   status: CardStatus;
   createdAt: string;
 }
@@ -41,7 +46,15 @@ export interface StepCard {
 /** The developer's answer to a card. */
 export type CardAnswer =
   | { kind: "accept" }
-  | { kind: "reject"; note?: string };
+  | { kind: "reject"; note?: string }
+  /** "I'll write it": the developer takes this step; the agent leaves it to them. */
+  | { kind: "self"; note?: string }
+  /** Accept with the developer's own edit of the input (e.g. the new file content). */
+  | { kind: "edit"; input: Record<string, unknown> };
+
+export type KeyStep = "auth" | "data model" | "prompt" | "payments" | "security" | "dependencies";
+
+export type Mode = "pilot" | "pair" | "learn";
 
 /** Anything that can show a card and return the developer's answer (CLI, desktop UI, tests). */
 export interface Approver {

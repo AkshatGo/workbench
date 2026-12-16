@@ -192,7 +192,7 @@ export class CliAgentAdapter implements AgentAdapter {
       }
 
       q.push({ type: "text", text: `Running ${this.preset.name} in a sandbox copy of your project…` });
-      const code = await runStreaming(this.preset.bin, this.preset.args(redact(task, ctx.vault), hook), wt.dir, this.opts.timeoutMs ?? 30 * 60_000, ctx, (stream, text) =>
+      const code = await runStreaming(this.preset.bin, this.preset.args(redact(ctx.instructions ? `${ctx.instructions}\n\nTask: ${task}` : task, ctx.vault), hook), wt.dir, this.opts.timeoutMs ?? 30 * 60_000, ctx, (stream, text) =>
         q.push({ type: "output", stream, text: redact(text, ctx.vault) }),
       );
 
@@ -203,6 +203,7 @@ export class CliAgentAdapter implements AgentAdapter {
       }
 
       const accepted: FileChange[] = [];
+      const edited = new Map<string, string>();
       for (const change of proposed) {
         if (isSecretFile(change.path)) {
           q.push({ type: "text", text: `Skipped ${change.path}: secrets files are never taken from an agent.` });
@@ -215,10 +216,20 @@ export class CliAgentAdapter implements AgentAdapter {
           ctx.signal,
         );
         q.push({ type: "card", card: r.card });
-        if (r.allowed) accepted.push(change);
+        if (r.allowed) {
+          accepted.push(change);
+          if (typeof r.updatedInput?.content === "string") edited.set(change.path, r.updatedInput.content);
+        }
       }
 
-      for (const c of accepted) await applyFromWorktree(wt, ctx.root, c);
+      for (const c of accepted) {
+        const own = edited.get(c.path);
+        if (own !== undefined) {
+          const dest = path.join(ctx.root, c.path);
+          await mkdir(path.dirname(dest), { recursive: true });
+          await writeFile(dest, own);
+        } else await applyFromWorktree(wt, ctx.root, c);
+      }
       if (accepted.length > 0) {
         const sha = await checkpoint(ctx.root, {
           stepId: `${this.id}-${Date.now().toString(36)}`,

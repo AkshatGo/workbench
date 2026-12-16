@@ -30,8 +30,12 @@ export interface GateOptions {
   approver: Approver;
   vault?: SecretVault;
   onEvent?: (e: GateEvent) => void;
-  /** Override the policy (tests, stricter modes). */
+  /** Override the policy (tests, stricter modes, ownership). */
   policy?: (call: ToolCall) => GateDecision;
+  /** Add mode-specific details to a card before it is shown (key step, question). */
+  decorate?: (card: StepCard, call: ToolCall) => void;
+  /** Accept a card without asking (Pilot mode, low risk). It is still recorded and checkpointed. */
+  autoAccept?: (card: StepCard, call: ToolCall) => boolean;
 }
 
 export class Gate {
@@ -72,13 +76,37 @@ export class Gate {
       return { allowed: true, card, updatedInput: decision.updatedInput };
     }
 
+    this.opts.decorate?.(card, call);
+    if (this.opts.autoAccept?.(card, call)) {
+      card.status = "auto";
+      this.opts.onEvent?.({ type: "decided", card });
+      return { allowed: true, card };
+    }
     this.opts.onEvent?.({ type: "card", card });
     const answer = await this.opts.approver.review(card, signal);
-    card.status = answer.kind === "accept" ? "accepted" : "rejected";
-    this.opts.onEvent?.({ type: "decided", card });
-    if (answer.kind === "accept") return { allowed: true, card };
-    const note = answer.note ? ` The developer said: ${answer.note}` : "";
-    return { allowed: false, card, message: `The developer rejected this step.${note}` };
+    const note = "note" in answer && answer.note ? ` The developer said: ${answer.note}` : "";
+    switch (answer.kind) {
+      case "accept":
+        card.status = "accepted";
+        this.opts.onEvent?.({ type: "decided", card });
+        return { allowed: true, card };
+      case "edit":
+        card.status = "accepted";
+        this.opts.onEvent?.({ type: "decided", card });
+        return { allowed: true, card, updatedInput: { ...call.input, ...answer.input } };
+      case "self":
+        card.status = "self";
+        this.opts.onEvent?.({ type: "decided", card });
+        return {
+          allowed: false,
+          card,
+          message: `The developer will write this step themselves. Do not attempt it again. If it helps, leave a short stub comment saying what is needed, then continue with the other steps.${note}`,
+        };
+      default:
+        card.status = "rejected";
+        this.opts.onEvent?.({ type: "decided", card });
+        return { allowed: false, card, message: `The developer rejected this step.${note}` };
+    }
   }
 
   private makeCard(call: ToolCall, d: GateDecision): StepCard {
